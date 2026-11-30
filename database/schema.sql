@@ -639,10 +639,6 @@ CREATE TABLE IF NOT EXISTS reschedule_operations (
 
     KEY idx_reschedule_appointment (appointment_id, created_at),
     KEY idx_reschedule_status_updated (status, updated_at),
-    KEY idx_reschedule_recovery (status, updated_at),
-
-    CONSTRAINT chk_reschedule_different_slots
-        CHECK (original_slot_id <> target_slot_id),
 
     CONSTRAINT fk_reschedule_operation_appointment
         FOREIGN KEY (appointment_id)
