@@ -40,6 +40,18 @@ Parameters:
     Type: String
     Description: S3 key for the slot inventory projector Lambda
 
+  RescheduleWorkerCodeKey:
+    Type: String
+    Description: S3 key for the reschedule worker Lambda
+
+  M6ProcessorCodeKey:
+    Type: String
+    Description: S3 key for the M6 asynchronous processor Lambda
+
+  NotificationDispatchTableName:
+    Type: String
+    Description: Existing DynamoDB notification dispatch table
+
 Resources:
 
   # --------------------------------------------------
@@ -72,7 +84,7 @@ Resources:
                 Action:
                   - ssm:GetParameter
                 Resource:
-                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/${Environment}/database/password'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/${Environment}/*'
 
               - Sid: ManageIdempotencyRecords
                 Effect: Allow
@@ -83,6 +95,12 @@ Resources:
                   - dynamodb:DeleteItem
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${IdempotencyTableName}'
+
+              - Sid: StartRescheduleWorkflow
+                Effect: Allow
+                Action:
+                  - states:StartExecution
+                Resource: !Ref RescheduleStateMachine
 
   # --------------------------------------------------
   # APPOINTMENT API LAMBDA
@@ -119,10 +137,11 @@ Resources:
           DB_NAME: medislot
           DB_USER: !Ref DatabaseUsername
           DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
-
           IDEMPOTENCY_TABLE: !Ref IdempotencyTableName
-
           LOG_LEVEL: INFO
+          RESCHEDULE_STATE_MACHINE_ARN: !Ref RescheduleStateMachine
+          PROJECT_NAME: !Ref ProjectName
+          ENVIRONMENT: !Ref Environment
 
   OutboxPublisherExecutionRole:
     Type: AWS::IAM::Role
@@ -336,6 +355,467 @@ Resources:
         RoleArn: !GetAtt InventoryProjectorScheduleRole.Arn
         Input: '{}'
 
+  RescheduleWorkerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-${Environment}-reschedule-worker-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
+      Policies:
+        - PolicyName: RescheduleWorkerDatabaseAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/${Environment}/*'
+              - Effect: Allow
+                Action:
+                  - cloudwatch:PutMetricData
+                Resource: '*'
+
+  RescheduleWorkerFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProjectName}-${Environment}-reschedule-worker'
+      Runtime: python3.12
+      Handler: app.handler
+      Role: !GetAtt RescheduleWorkerExecutionRole.Arn
+      Timeout: 60
+      MemorySize: 256
+      Code:
+        S3Bucket: !Ref ArtifactsBucketName
+        S3Key: !Ref RescheduleWorkerCodeKey
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue:
+              Fn::Sub: '${NetworkStackName}-LambdaSecurityGroupId'
+        SubnetIds:
+          - Fn::ImportValue:
+              Fn::Sub: '${NetworkStackName}-PrivateSubnetAId'
+          - Fn::ImportValue:
+              Fn::Sub: '${NetworkStackName}-PrivateSubnetBId'
+      Environment:
+        Variables:
+          DB_HOST: !Ref DatabaseHost
+          DB_PORT: '3306'
+          DB_NAME: medislot
+          DB_USER: !Ref DatabaseUsername
+          DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
+          PROJECT_NAME: !Ref ProjectName
+          ENVIRONMENT: !Ref Environment
+          LOG_LEVEL: INFO
+
+  RescheduleStateMachineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-${Environment}-reschedule-sfn-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: states.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeRescheduleWorker
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource: !GetAtt RescheduleWorkerFunction.Arn
+
+  RescheduleStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: !Sub '${ProjectName}-${Environment}-reschedule-saga'
+      StateMachineType: STANDARD
+      RoleArn: !GetAtt RescheduleStateMachineRole.Arn
+      DefinitionString: !Sub |
+        {
+          "Comment": "MediSlot appointment reschedule saga",
+          "StartAt": "ReserveTarget",
+          "States": {
+            "ReserveTarget": {
+              "Type": "Task",
+              "Resource": "arn:${AWS::Partition}:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${RescheduleWorkerFunction.Arn}",
+                "Payload": {
+                  "action": "reserve_target",
+                  "operation_id.$": "$.operation_id"
+                }
+              },
+              "ResultPath": "$.reserve",
+              "Retry": [{
+                "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "States.Timeout"],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              }],
+              "Catch": [{
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.error",
+                "Next": "CompensateTarget"
+              }],
+              "Next": "UpdateAppointment"
+            },
+            "UpdateAppointment": {
+              "Type": "Task",
+              "Resource": "arn:${AWS::Partition}:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${RescheduleWorkerFunction.Arn}",
+                "Payload": {
+                  "action": "update_appointment",
+                  "operation_id.$": "$.operation_id"
+                }
+              },
+              "ResultPath": "$.update",
+              "Retry": [{
+                "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "States.Timeout"],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 2,
+                "BackoffRate": 2
+              }],
+              "Catch": [{
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.error",
+                "Next": "CompensateTarget"
+              }],
+              "Next": "ReleaseOriginal"
+            },
+            "ReleaseOriginal": {
+              "Type": "Task",
+              "Resource": "arn:${AWS::Partition}:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${RescheduleWorkerFunction.Arn}",
+                "Payload": {
+                  "action": "release_original",
+                  "operation_id.$": "$.operation_id"
+                }
+              },
+              "ResultPath": "$.release",
+              "Retry": [{
+                "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "States.Timeout"],
+                "IntervalSeconds": 3,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              }],
+              "Catch": [{
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.error",
+                "Next": "MarkRecoveryRequired"
+              }],
+              "Next": "CompleteOperation"
+            },
+            "CompleteOperation": {
+              "Type": "Task",
+              "Resource": "arn:${AWS::Partition}:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${RescheduleWorkerFunction.Arn}",
+                "Payload": {
+                  "action": "complete",
+                  "operation_id.$": "$.operation_id"
+                }
+              },
+              "End": true
+            },
+            "CompensateTarget": {
+              "Type": "Task",
+              "Resource": "arn:${AWS::Partition}:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${RescheduleWorkerFunction.Arn}",
+                "Payload": {
+                  "action": "compensate_target",
+                  "operation_id.$": "$.operation_id"
+                }
+              },
+              "End": true
+            },
+            "MarkRecoveryRequired": {
+              "Type": "Task",
+              "Resource": "arn:${AWS::Partition}:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${RescheduleWorkerFunction.Arn}",
+                "Payload": {
+                  "action": "mark_recovery_required",
+                  "operation_id.$": "$.operation_id",
+                  "error.$": "$.error"
+                }
+              },
+              "End": true
+            }
+          }
+        }
+
+
+  # --------------------------------------------------
+  # M6 NOTIFICATION AND WAITLIST PROCESSING
+  # --------------------------------------------------
+
+  PatientNotificationTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${ProjectName}-${Environment}-patient-notifications'
+
+  DoctorNotificationTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${ProjectName}-${Environment}-doctor-notifications'
+
+  NotificationDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${ProjectName}-${Environment}-notifications-dlq'
+      MessageRetentionPeriod: 1209600
+
+  NotificationQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${ProjectName}-${Environment}-notifications'
+      VisibilityTimeout: 360
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt NotificationDeadLetterQueue.Arn
+        maxReceiveCount: 5
+
+  NotificationQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref NotificationQueue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt NotificationQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt NotificationEventsRule.Arn
+
+  NotificationEventsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-notification-events'
+      EventPattern:
+        source: ['medislot.appointments']
+      Targets:
+        - Id: NotificationQueueTarget
+          Arn: !GetAtt NotificationQueue.Arn
+
+  M6ProcessorExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-${Environment}-m6-processor-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
+      Policies:
+        - PolicyName: M6ProcessorRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [ssm:GetParameter]
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/${Environment}/*'
+              - Effect: Allow
+                Action: [sns:Publish]
+                Resource: [!Ref PatientNotificationTopic, !Ref DoctorNotificationTopic]
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+                Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationDispatchTableName}'
+              - Effect: Allow
+                Action: [cloudwatch:PutMetricData]
+                Resource: '*'
+              - Effect: Allow
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+                Resource: !GetAtt NotificationQueue.Arn
+
+  M6ProcessorFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProjectName}-${Environment}-m6-processor'
+      Runtime: python3.12
+      Handler: app.handler
+      Role: !GetAtt M6ProcessorExecutionRole.Arn
+      Timeout: 60
+      MemorySize: 512
+      Code:
+        S3Bucket: !Ref ArtifactsBucketName
+        S3Key: !Ref M6ProcessorCodeKey
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: {Fn::Sub: '${NetworkStackName}-LambdaSecurityGroupId'}
+        SubnetIds:
+          - Fn::ImportValue: {Fn::Sub: '${NetworkStackName}-PrivateSubnetAId'}
+          - Fn::ImportValue: {Fn::Sub: '${NetworkStackName}-PrivateSubnetBId'}
+      Environment:
+        Variables:
+          DB_HOST: !Ref DatabaseHost
+          DB_PORT: '3306'
+          DB_NAME: medislot
+          DB_USER: !Ref DatabaseUsername
+          DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
+          NOTIFICATION_DISPATCH_TABLE: !Ref NotificationDispatchTableName
+          PATIENT_NOTIFICATION_TOPIC_ARN: !Ref PatientNotificationTopic
+          DOCTOR_NOTIFICATION_TOPIC_ARN: !Ref DoctorNotificationTopic
+          PROJECT_NAME: !Ref ProjectName
+          ENVIRONMENT: !Ref Environment
+          LOG_LEVEL: INFO
+
+  NotificationQueueMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt NotificationQueue.Arn
+      FunctionName: !Ref M6ProcessorFunction
+      BatchSize: 5
+      Enabled: true
+
+  WaitlistPromotionDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${ProjectName}-${Environment}-waitlist-promotion-dlq'
+      MessageRetentionPeriod: 1209600
+
+  WaitlistPromotionDeadLetterQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref WaitlistPromotionDeadLetterQueue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt WaitlistPromotionDeadLetterQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt WaitlistPromotionRule.Arn
+
+  WaitlistPromotionRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-waitlist-promotion'
+      EventPattern:
+        source: ['medislot.appointments']
+        detail-type: ['SlotSeatFreed']
+      Targets:
+        - Id: WaitlistPromotionLambda
+          Arn: !GetAtt M6ProcessorFunction.Arn
+          DeadLetterConfig:
+            Arn: !GetAtt WaitlistPromotionDeadLetterQueue.Arn
+
+  WaitlistPromotionPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref M6ProcessorFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt WaitlistPromotionRule.Arn
+
+  M6ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-${Environment}-m6-scheduler-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeM6Processor
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [lambda:InvokeFunction]
+                Resource: !GetAtt M6ProcessorFunction.Arn
+
+  WaitlistExpirySchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-waitlist-expiry'
+      ScheduleExpression: rate(1 minute)
+      State: ENABLED
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !GetAtt M6ProcessorFunction.Arn
+        RoleArn: !GetAtt M6ScheduleRole.Arn
+        Input: '{"action":"expire_offers"}'
+
+  ReminderSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-appointment-reminders'
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !GetAtt M6ProcessorFunction.Arn
+        RoleArn: !GetAtt M6ScheduleRole.Arn
+        Input: '{"action":"dispatch_reminders"}'
+
+  NoShowSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-no-show-sweeper'
+      ScheduleExpression: rate(15 minutes)
+      State: ENABLED
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !GetAtt M6ProcessorFunction.Arn
+        RoleArn: !GetAtt M6ScheduleRole.Arn
+        Input: '{"action":"process_no_shows"}'
+
+  RescheduleRecoveryScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-${Environment}-reschedule-recovery-scheduler-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeRescheduleRecovery
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [lambda:InvokeFunction]
+                Resource: !GetAtt RescheduleWorkerFunction.Arn
+
+  RescheduleRecoverySchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-reschedule-recovery'
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !GetAtt RescheduleWorkerFunction.Arn
+        RoleArn: !GetAtt RescheduleRecoveryScheduleRole.Arn
+        Input: '{"action":"recover_pending"}'
 
   # --------------------------------------------------
   # EXISTING HTTP API INTEGRATION
@@ -389,6 +869,19 @@ Resources:
         Fn::ImportValue:
           Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
       RouteKey: 'GET /patients/me/appointments'
+      AuthorizationType: CUSTOM
+      AuthorizerId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${AppointmentsIntegration}'
+
+  PatientRescheduleSlotsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'GET /patients/me/appointments/{appointmentId}/reschedule-slots'
       AuthorizationType: CUSTOM
       AuthorizerId:
         Fn::ImportValue:
@@ -501,6 +994,87 @@ Resources:
       AuthorizerId:
         Fn::ImportValue:
           Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${AppointmentsIntegration}'
+
+  RescheduleAppointmentRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'POST /appointments/{appointmentId}/reschedule'
+      AuthorizationType: CUSTOM
+      AuthorizerId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${AppointmentsIntegration}'
+
+  RescheduleOperationGetRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'GET /reschedule-operations/{operationId}'
+      AuthorizationType: CUSTOM
+      AuthorizerId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${AppointmentsIntegration}'
+
+  PatientWaitlistJoinRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'POST /slots/{slotId}/waitlist'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${AppointmentsIntegration}'
+
+  PatientWaitlistLeaveRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'DELETE /slots/{slotId}/waitlist'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${AppointmentsIntegration}'
+
+  PatientWaitlistsGetRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'GET /patients/me/waitlists'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${AppointmentsIntegration}'
+
+  PatientWaitlistOfferAcceptRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'POST /waitlist-offers/{offerId}/accept'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${AppointmentsIntegration}'
+
+  PatientWaitlistOfferDeclineRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'POST /waitlist-offers/{offerId}/decline'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
       Target: !Sub 'integrations/${AppointmentsIntegration}'
 
 Outputs:

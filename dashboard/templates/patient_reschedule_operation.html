@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% set active_page = 'patient_appointments' %}
+{% block title %}Reschedule Status | MediSlot{% endblock %}
+{% block body %}
+<div class="app-layout patient-app-layout">
+  {% include "_patient_sidebar.html" %}
+  <main class="main-content">
+    <header class="topbar">
+      <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
+      <div><span class="topbar-label">PATIENT PORTAL</span><h2>Reschedule Status</h2></div>
+      <a class="topbar-profile" href="{{ url_for('patient_dashboard') }}"><span class="avatar">P</span><span><strong>Patient Account</strong><small>Appointment management</small></span></a>
+    </header>
+    <section class="page-content patient-page-content">
+      {% include "_flash_messages.html" %}
+      <div class="welcome-section"><div><p class="eyebrow">RESCHEDULE REQUEST</p><h1>Operation status</h1><p class="muted">Your request is processed safely in the background. Do not submit another request while this one is running.</p></div><a class="btn btn-secondary" href="{{ url_for('patient_appointments') }}">All appointments</a></div>
+      <section class="panel">
+        <div class="panel-heading"><h3>Request details</h3><span class="status-badge status-neutral">{{ operation.status|replace('_',' ')|title }}</span></div>
+        <dl class="appointment-detail-grid">
+          <div><dt>Operation ID</dt><dd class="mono">{{ operation.operation_id }}</dd></div>
+          <div><dt>Appointment ID</dt><dd>{{ operation.appointment_id }}</dd></div>
+          <div><dt>Original slot</dt><dd>{{ operation.original_slot_id }}</dd></div>
+          <div><dt>Target slot</dt><dd>{{ operation.target_slot_id }}</dd></div>
+          <div><dt>Target reserved</dt><dd>{{ operation.target_reserved_at|ist_datetime if operation.target_reserved_at else 'Pending' }}</dd></div>
+          <div><dt>Appointment updated</dt><dd>{{ operation.appointment_updated_at|ist_datetime if operation.appointment_updated_at else 'Pending' }}</dd></div>
+          <div><dt>Original slot released</dt><dd>{{ operation.original_slot_released_at|ist_datetime if operation.original_slot_released_at else 'Pending' }}</dd></div>
+          <div><dt>Completed</dt><dd>{{ operation.completed_at|ist_datetime if operation.completed_at else 'Pending' }}</dd></div>
+        </dl>
+        {% if operation.status == 'COMPLETED' %}<p class="success-note">Your appointment has been rescheduled successfully.</p>
+        {% elif operation.status in ('RECOVERY_REQUIRED','COMPENSATING') %}<p class="warning-note">Your request needs automated recovery. Your existing appointment record is protected; please check again shortly.</p>
+        {% elif operation.status == 'FAILED' %}<p class="warning-note">The reschedule could not be completed. Your original appointment remains unchanged.</p>
+        {% else %}<p class="muted">The workflow is still processing. Refresh this page in a few moments to see the latest status.</p>{% endif %}
+        <div class="form-actions"><a class="btn btn-primary" href="{{ url_for('patient_reschedule_operation', operation_id=operation.operation_id) }}">Refresh status</a><a class="btn btn-secondary" href="{{ url_for('patient_appointment_detail', appointment_id=operation.appointment_id) }}">View appointment</a></div>
+      </section>
+    </section>
+  </main>
+</div>
+{% endblock %}

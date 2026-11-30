@@ -3064,3 +3064,10 @@ input:disabled {
 .appointment-cancel-quote small { color: var(--muted); line-height: 1.5; }
 
 .ms-attendance-note { display: inline-block; margin: 8px 0 0; color: var(--muted); font-size: .78rem; }
+
+/* M6 patient reschedule workflow */
+.form-span-2 { grid-column: 1 / -1; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88rem; }
+.success-note, .warning-note { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; line-height: 1.55; }
+.success-note { border-color: color-mix(in srgb, #16834a 45%, var(--border)); background: color-mix(in srgb, #16834a 8%, var(--surface)); }
+.warning-note { border-color: color-mix(in srgb, #b7791f 55%, var(--border)); background: color-mix(in srgb, #b7791f 9%, var(--surface)); }

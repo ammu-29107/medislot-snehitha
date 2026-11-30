@@ -313,6 +313,10 @@
                                                         </form>
                                                     {% else %}
                                                         <span class="slot-booking-unavailable">Fully booked</span>
+                                                        <form method="POST" action="{{ url_for('patient_join_waitlist', slot_id=slot.slot_id) }}">
+                                                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                                            <button class="btn btn-secondary btn-small" type="submit">Join waitlist</button>
+                                                        </form>
                                                     {% endif %}
 
                                                 </article>

@@ -488,7 +488,8 @@ CREATE TABLE IF NOT EXISTS waitlist_entries (
         'OFFERED',
         'BOOKED',
         'CANCELLED',
-        'EXPIRED'
+        'EXPIRED',
+        'DECLINED'
     ) NOT NULL DEFAULT 'WAITING',
     joined_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     cancelled_at TIMESTAMP NULL,
@@ -515,6 +516,7 @@ CREATE TABLE IF NOT EXISTS waitlist_entries (
 CREATE TABLE IF NOT EXISTS waitlist_offers (
     offer_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     waitlist_entry_id BIGINT UNSIGNED NOT NULL,
+    appointment_id BIGINT UNSIGNED NULL,
     status ENUM(
         'PENDING',
         'ACCEPTED',
@@ -603,6 +605,7 @@ CREATE TABLE IF NOT EXISTS reschedule_operations (
 
     idempotency_key VARCHAR(128) NOT NULL,
     request_hash CHAR(64) NOT NULL,
+    reason VARCHAR(500) NOT NULL,
 
     status ENUM(
         'INITIATED',

@@ -330,6 +330,54 @@ def ensure_schedule_and_attendance_schema(cursor):
     return changes
 
 
+
+def ensure_reschedule_schema(cursor):
+    """Idempotently migrate the M6 reschedule operation columns."""
+    changes = 0
+    cursor.execute(
+        """
+        SELECT COUNT(*)
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'reschedule_operations'
+          AND COLUMN_NAME = 'reason'
+        """
+    )
+    if cursor.fetchone()[0] == 0:
+        cursor.execute(
+            "ALTER TABLE reschedule_operations "
+            "ADD COLUMN reason VARCHAR(500) NOT NULL "
+            "DEFAULT 'Patient rescheduled appointment' AFTER request_hash"
+        )
+        changes += 1
+
+    cursor.execute(
+        "SELECT COUNT(*) FROM information_schema.COLUMNS "
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='waitlist_offers' "
+        "AND COLUMN_NAME='appointment_id'"
+    )
+    if cursor.fetchone()[0] == 0:
+        cursor.execute(
+            "ALTER TABLE waitlist_offers ADD COLUMN appointment_id "
+            "BIGINT UNSIGNED NULL AFTER waitlist_entry_id"
+        )
+        changes += 1
+    cursor.execute(
+        """SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+           WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='waitlist_entries'
+             AND COLUMN_NAME='status'"""
+    )
+    waitlist_status = cursor.fetchone()
+    if waitlist_status and "DECLINED" not in waitlist_status[0]:
+        cursor.execute(
+            """ALTER TABLE waitlist_entries MODIFY COLUMN status ENUM(
+                'WAITING','OFFERED','BOOKED','CANCELLED','EXPIRED','DECLINED'
+            ) NOT NULL DEFAULT 'WAITING'"""
+        )
+        changes += 1
+    return changes
+
+
 def handler(event, context):
     """Apply the MediSlot schema and idempotent reference-data seed."""
 
@@ -380,6 +428,7 @@ def handler(event, context):
             schedule_attendance_migration_changes = (
                 ensure_schedule_and_attendance_schema(cursor)
             )
+            reschedule_migration_changes = ensure_reschedule_schema(cursor)
 
             seed_statements = execute_sql_file(cursor, seed_path)
 
@@ -388,6 +437,7 @@ def handler(event, context):
             + appointment_migration_changes
             + slot_inventory_migration_changes
             + schedule_attendance_migration_changes
+            + reschedule_migration_changes
         )
 
         logger.info(
@@ -396,7 +446,8 @@ def handler(event, context):
             "patient_migration_changes=%s "
             "appointment_migration_changes=%s "
             "slot_inventory_migration_changes=%s "
-            "schedule_attendance_migration_changes=%s",
+            "schedule_attendance_migration_changes=%s "
+            "reschedule_migration_changes=%s",
             db_name,
             schema_statements,
             seed_statements,
@@ -404,6 +455,7 @@ def handler(event, context):
             appointment_migration_changes,
             slot_inventory_migration_changes,
             schedule_attendance_migration_changes,
+            reschedule_migration_changes,
         )
 
         return {
@@ -417,6 +469,7 @@ def handler(event, context):
             ),
             "slot_inventory_migration_changes": slot_inventory_migration_changes,
             "schedule_attendance_migration_changes": schedule_attendance_migration_changes,
+            "reschedule_migration_changes": reschedule_migration_changes,
             "migration_changes": migration_changes,
         }
     finally:

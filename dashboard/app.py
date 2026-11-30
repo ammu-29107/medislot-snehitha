@@ -551,9 +551,21 @@ def patient_appointment_detail(appointment_id):
     if status != 200:
         flash(data.get("message", "Unable to load appointment details."), "error")
         return redirect(url_for("patient_appointments"))
+    appointment = data.get("appointment", {})
+    reschedule_slots = []
+    if appointment.get("status") == "CONFIRMED":
+        slots_data, slots_status = call_doctor_api(
+            "GET", f"/patients/me/appointments/{appointment_id}/reschedule-slots"
+        )
+        if slots_status == 200:
+            reschedule_slots = slots_data.get("slots", [])
+        elif slots_status not in (403, 404):
+            flash(slots_data.get("message", "Unable to load reschedule slots."), "error")
     return render_template(
         "patient_appointment_detail.html",
-        appointment=data.get("appointment", {}),
+        appointment=appointment,
+        reschedule_slots=reschedule_slots,
+        reschedule_idempotency_key=secrets.token_urlsafe(24),
         csrf_token=dashboard_csrf_token(),
         active_page="patient_appointments",
     )
@@ -1576,6 +1588,98 @@ def logout():
                 "warning",
             )
     return redirect(url_for("index"))
+
+
+@app.route("/patient/reschedule-operations/<operation_id>")
+@patient_required
+def patient_reschedule_operation(operation_id):
+    try:
+        operation_id = str(uuid.UUID(operation_id))
+    except (ValueError, TypeError):
+        flash("Invalid reschedule operation reference.", "error")
+        return redirect(url_for("patient_appointments"))
+    data, status = call_doctor_api("GET", f"/reschedule-operations/{operation_id}")
+    if status != 200:
+        flash(data.get("message", "Unable to load reschedule status."), "error")
+        return redirect(url_for("patient_appointments"))
+    operation = data.get("operation", {})
+    return render_template(
+        "patient_reschedule_operation.html",
+        operation=operation,
+        csrf_token=dashboard_csrf_token(),
+        active_page="patient_appointments",
+    )
+
+
+@app.route("/patient/waitlists")
+@patient_required
+def patient_waitlists():
+    data, status = call_doctor_api("GET", "/patients/me/waitlists")
+    waitlists = data.get("waitlists", []) if status == 200 else []
+    if status != 200:
+        flash(data.get("message", "Unable to load your waitlists."), "error")
+    return render_template(
+        "patient_waitlists.html", waitlists=waitlists,
+        csrf_token=dashboard_csrf_token(), active_page="patient_waitlists",
+    )
+
+
+@app.route("/patient/waitlists/<int:slot_id>/leave", methods=["POST"])
+@patient_required
+def patient_leave_waitlist(slot_id):
+    if not dashboard_csrf_valid():
+        flash("Your request could not be verified.", "error")
+        return redirect(url_for("patient_waitlists"))
+    data, status = call_doctor_api("DELETE", f"/slots/{slot_id}/waitlist")
+    flash(data.get("message", "Waitlist updated." if status == 200 else "Unable to leave waitlist."), "success" if status == 200 else "error")
+    return redirect(url_for("patient_waitlists"))
+
+
+@app.route("/patient/waitlist-offers/<int:offer_id>/<action>", methods=["POST"])
+@patient_required
+def patient_respond_waitlist_offer(offer_id, action):
+    if action not in ("accept", "decline") or not dashboard_csrf_valid():
+        flash("Your request could not be verified.", "error")
+        return redirect(url_for("patient_waitlists"))
+    data, status = call_doctor_api("POST", f"/waitlist-offers/{offer_id}/{action}", json={})
+    flash(data.get("message", "Offer response recorded." if status == 200 else "Unable to respond to offer."), "success" if status == 200 else "error")
+    return redirect(url_for("patient_waitlists"))
+
+
+@app.route("/patient/appointments/<int:appointment_id>/reschedule", methods=["POST"])
+@patient_required
+def patient_submit_reschedule(appointment_id):
+    if not dashboard_csrf_valid():
+        flash("Your request could not be verified.", "error")
+        return redirect(url_for("patient_appointment_detail", appointment_id=appointment_id))
+    target_slot_id = request.form.get("target_slot_id", "").strip()
+    if not target_slot_id.isdigit():
+        flash("Enter a valid target slot ID.", "error")
+        return redirect(url_for("patient_appointment_detail", appointment_id=appointment_id))
+    idempotency_key = request.form.get("idempotency_key", "").strip()
+    if not idempotency_key or len(idempotency_key) > 128:
+        flash("Refresh the appointment page and try again.", "error")
+        return redirect(url_for("patient_appointment_detail", appointment_id=appointment_id))
+    data, status = call_doctor_api(
+        "POST", f"/appointments/{appointment_id}/reschedule",
+        json={"target_slot_id": int(target_slot_id), "reason": request.form.get("reason", "Patient requested reschedule")},
+        headers={"Idempotency-Key": idempotency_key},
+    )
+    if status == 202 and data.get("operation_id"):
+        return redirect(url_for("patient_reschedule_operation", operation_id=data["operation_id"]))
+    flash(data.get("message", "Unable to reschedule appointment."), "error")
+    return redirect(url_for("patient_appointment_detail", appointment_id=appointment_id))
+
+
+@app.route("/patient/waitlists/join/<int:slot_id>", methods=["POST"])
+@patient_required
+def patient_join_waitlist(slot_id):
+    if not dashboard_csrf_valid():
+        flash("Your request could not be verified.", "error")
+        return redirect(url_for("doctor_search"))
+    data, status = call_doctor_api("POST", f"/slots/{slot_id}/waitlist", json={})
+    flash(data.get("message", "Joined the waitlist." if status in (200, 201) else "Unable to join the waitlist."), "success" if status in (200, 201) else "error")
+    return redirect(request.referrer or url_for("patient_waitlists"))
 
 
 if __name__ == "__main__":

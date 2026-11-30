@@ -139,6 +139,9 @@ Resources:
       KeySchema:
         - AttributeName: notificationId
           KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiryTimestamp
+        Enabled: true
       SSESpecification:
         SSEEnabled: true
 
