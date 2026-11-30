@@ -53,6 +53,47 @@ def get_connection():
     )
 
 
+
+def enqueue_slot_inventory(cursor, slot_id):
+    """Record a slot inventory change in the current SQL transaction."""
+    cursor.execute(
+        """
+        UPDATE slots
+        SET inventory_version = inventory_version + 1
+        WHERE slot_id = %s
+        """,
+        (slot_id,),
+    )
+
+    if cursor.rowcount != 1:
+        raise RuntimeError(
+            f"Could not increment inventory version for slot {slot_id}"
+        )
+
+    cursor.execute(
+        """
+        SELECT inventory_version
+        FROM slots
+        WHERE slot_id = %s
+        """,
+        (slot_id,),
+    )
+    row = cursor.fetchone()
+
+    if not row:
+        raise RuntimeError(
+            f"Could not read inventory version for slot {slot_id}"
+        )
+
+    cursor.execute(
+        """
+        INSERT INTO slot_inventory_outbox (slot_id, slot_version)
+        VALUES (%s, %s)
+        """,
+        (slot_id, int(row["inventory_version"])),
+    )
+
+
 def get_identity(event):
     authorizer = event.get("requestContext", {}).get("authorizer", {})
     context = authorizer.get("lambda", authorizer)
@@ -225,7 +266,19 @@ def create_slot(cursor, doctor_id, data):
         ),
     )
 
-    return cursor.lastrowid, end_at
+    slot_id = cursor.lastrowid
+    enqueue_slot_inventory(cursor, int(slot_id))
+
+    return {
+        "slot_id": slot_id,
+        "doctor_id": doctor_id,
+        "consultation_type_id": consultation_type_id,
+        "start_at": start_at,
+        "end_at": end_at,
+        "capacity": int(consultation["capacity"]),
+        "booked_count": 0,
+        "status": "OPEN",
+    }
 
 
 def list_slots(cursor, doctor_id, query):
@@ -295,7 +348,7 @@ def create_blackout(cursor, doctor_id, data):
 
     cursor.execute(
         """
-        SELECT slot_id, booked_count
+        SELECT slot_id, booked_count, active_hold_count
         FROM slots
         WHERE doctor_id = %s
           AND start_at < %s
@@ -308,10 +361,14 @@ def create_blackout(cursor, doctor_id, data):
 
     affected_slots = cursor.fetchall()
 
-    if any(int(slot["booked_count"]) > 0 for slot in affected_slots):
+    if any(
+        int(slot["booked_count"]) > 0
+        or int(slot["active_hold_count"]) > 0
+        for slot in affected_slots
+    ):
         raise SchedulingConflictError(
-            "Blackout affects booked slots. "
-            "Use the leave cancellation workflow first."
+            "Blackout affects booked or held slots. "
+            "Resolve those appointments or holds first."
         )
 
     cursor.execute(
@@ -332,7 +389,7 @@ def create_blackout(cursor, doctor_id, data):
     cursor.execute(
         """
         UPDATE slots
-        SET status = 'BLOCKED'
+        SET status = 'BLOCKED', closure_reason = 'BLACKOUT'
         WHERE doctor_id = %s
           AND start_at < %s
           AND end_at > %s
@@ -342,7 +399,12 @@ def create_blackout(cursor, doctor_id, data):
         (doctor_id, end_at, start_at),
     )
 
-    return blackout_id, cursor.rowcount
+    blocked_count = cursor.rowcount
+
+    for slot in affected_slots:
+        enqueue_slot_inventory(cursor, int(slot["slot_id"]))
+
+    return blackout_id, blocked_count
 
 
 def list_blackouts(cursor, doctor_id):
@@ -405,15 +467,13 @@ def handler(event, context):
 
             if is_slot_route and method == "POST":
                 data = get_body(event)
-                slot_id, end_at = create_slot(
-                    cursor, doctor_id, data
-                )
+                slot = create_slot(cursor, doctor_id, data)
                 connection.commit()
 
                 return response(201, {
                     "message": "Slot created",
-                    "slot_id": slot_id,
-                    "end_at": end_at,
+                    "slot_id": slot["slot_id"],
+                    "end_at": slot["end_at"],
                     "status": "OPEN",
                 })
 

@@ -278,6 +278,9 @@ CREATE TABLE IF NOT EXISTS slots (
     end_at DATETIME NOT NULL,
     capacity SMALLINT UNSIGNED NOT NULL DEFAULT 1,
     booked_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    active_hold_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    inventory_version BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    closure_reason VARCHAR(40) NULL,
     status ENUM(
         'OPEN',
         'BLOCKED',
@@ -308,6 +311,11 @@ CREATE TABLE IF NOT EXISTS slots (
             AND booked_count <= capacity
         ),
 
+    CONSTRAINT chk_slots_inventory_capacity
+        CHECK (
+            booked_count + active_hold_count <= capacity
+        ),
+
     CONSTRAINT fk_slots_doctor
         FOREIGN KEY (doctor_id)
         REFERENCES doctors (doctor_id)
@@ -327,20 +335,63 @@ CREATE TABLE IF NOT EXISTS slots (
         ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
+-- 9A. SLOT INVENTORY OUTBOX
+CREATE TABLE IF NOT EXISTS slot_inventory_outbox (
+    inventory_event_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    slot_id BIGINT UNSIGNED NOT NULL,
+    slot_version BIGINT UNSIGNED NOT NULL,
+
+    status ENUM(
+        'PENDING',
+        'PROCESSING',
+        'APPLIED',
+        'FAILED'
+    ) NOT NULL DEFAULT 'PENDING',
+
+    attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    locked_until TIMESTAMP NULL,
+    applied_at TIMESTAMP NULL,
+    last_error TEXT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (inventory_event_id),
+
+    UNIQUE KEY uq_slot_inventory_version (
+        slot_id,
+        slot_version
+    ),
+
+    KEY idx_slot_inventory_dispatch (
+        status,
+        next_attempt_at
+    ),
+
+    CONSTRAINT fk_slot_inventory_outbox_slot
+        FOREIGN KEY (slot_id)
+        REFERENCES slots (slot_id)
+        ON UPDATE CASCADE
+        ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
 -- 10. APPOINTMENTS
 CREATE TABLE IF NOT EXISTS appointments (
     appointment_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     booking_reference VARCHAR(40) NOT NULL,
     patient_id BIGINT UNSIGNED NOT NULL,
     slot_id BIGINT UNSIGNED NOT NULL,
+    consultation_fee_snapshot DECIMAL(10,2) NOT NULL,
     status ENUM(
         'CONFIRMED',
+        'CHECKED_IN',
         'COMPLETED',
         'CANCELLED_BY_PATIENT',
         'CANCELLED_BY_DOCTOR',
         'NO_SHOW'
     ) NOT NULL DEFAULT 'CONFIRMED',
     booked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    checked_in_at DATETIME NULL,
+    completed_at DATETIME NULL,
     cancelled_at TIMESTAMP NULL,
     cancellation_reason VARCHAR(500) NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
