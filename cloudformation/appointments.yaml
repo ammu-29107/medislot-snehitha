@@ -328,7 +328,7 @@ Resources:
       Name: !Sub '${ProjectName}-${Environment}-inventory-projector'
       Description: Processes pending MySQL slot inventory outbox records
       ScheduleExpression: rate(1 minute)
-      State: DISABLED
+      State: ENABLED
       FlexibleTimeWindow:
         Mode: 'OFF'
       Target:

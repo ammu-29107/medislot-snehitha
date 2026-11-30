@@ -380,6 +380,7 @@ CREATE TABLE IF NOT EXISTS appointments (
     booking_reference VARCHAR(40) NOT NULL,
     patient_id BIGINT UNSIGNED NOT NULL,
     slot_id BIGINT UNSIGNED NOT NULL,
+    consultation_fee_snapshot DECIMAL(10,2) NOT NULL,
     status ENUM(
         'CONFIRMED',
         'CHECKED_IN',
