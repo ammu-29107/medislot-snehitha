@@ -589,3 +589,82 @@ CREATE TABLE IF NOT EXISTS outbox_events (
     KEY idx_outbox_dispatch (status, next_attempt_at),
     KEY idx_outbox_aggregate (aggregate_type, aggregate_id)
 ) ENGINE=InnoDB;
+
+
+-- 17. RESCHEDULE OPERATIONS
+-- Durable state for the reschedule saga.
+-- Successful reschedules are separately recorded in appointment_reschedule_history.
+CREATE TABLE IF NOT EXISTS reschedule_operations (
+    operation_id CHAR(36) NOT NULL,
+    appointment_id BIGINT UNSIGNED NOT NULL,
+    patient_id BIGINT UNSIGNED NOT NULL,
+    original_slot_id BIGINT UNSIGNED NOT NULL,
+    target_slot_id BIGINT UNSIGNED NOT NULL,
+
+    idempotency_key VARCHAR(128) NOT NULL,
+    request_hash CHAR(64) NOT NULL,
+
+    status ENUM(
+        'INITIATED',
+        'TARGET_RESERVED',
+        'APPOINTMENT_UPDATED',
+        'ORIGINAL_SLOT_RELEASED',
+        'COMPENSATING',
+        'RECOVERY_REQUIRED',
+        'COMPLETED',
+        'FAILED'
+    ) NOT NULL DEFAULT 'INITIATED',
+
+    step_functions_execution_arn VARCHAR(512) NULL,
+
+    target_reserved_at DATETIME NULL,
+    appointment_updated_at DATETIME NULL,
+    original_slot_released_at DATETIME NULL,
+    completed_at DATETIME NULL,
+
+    compensation_attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    recovery_attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    last_error TEXT NULL,
+
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (operation_id),
+
+    UNIQUE KEY uq_reschedule_patient_idempotency (
+        patient_id,
+        idempotency_key
+    ),
+
+    KEY idx_reschedule_appointment (appointment_id, created_at),
+    KEY idx_reschedule_status_updated (status, updated_at),
+    KEY idx_reschedule_recovery (status, updated_at),
+
+    CONSTRAINT chk_reschedule_different_slots
+        CHECK (original_slot_id <> target_slot_id),
+
+    CONSTRAINT fk_reschedule_operation_appointment
+        FOREIGN KEY (appointment_id)
+        REFERENCES appointments (appointment_id)
+        ON UPDATE CASCADE
+        ON DELETE RESTRICT,
+
+    CONSTRAINT fk_reschedule_operation_patient
+        FOREIGN KEY (patient_id)
+        REFERENCES patients (patient_id)
+        ON UPDATE CASCADE
+        ON DELETE RESTRICT,
+
+    CONSTRAINT fk_reschedule_original_slot
+        FOREIGN KEY (original_slot_id)
+        REFERENCES slots (slot_id)
+        ON UPDATE CASCADE
+        ON DELETE RESTRICT,
+
+    CONSTRAINT fk_reschedule_target_slot
+        FOREIGN KEY (target_slot_id)
+        REFERENCES slots (slot_id)
+        ON UPDATE CASCADE
+        ON DELETE RESTRICT
+) ENGINE=InnoDB;
