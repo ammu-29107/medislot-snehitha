@@ -144,7 +144,6 @@ def handler(event, context):
                     a.booking_reference,
                     a.status AS appointment_status,
                     a.booked_at,
-                    a.checked_in_at,
                     a.completed_at,
                     p.patient_id,
                     p.full_name AS patient_name,
@@ -159,7 +158,7 @@ def handler(event, context):
                 LEFT JOIN appointments a
                   ON a.slot_id = s.slot_id
                  AND a.status IN (
-                     'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'NO_SHOW'
+                     'CONFIRMED', 'COMPLETED', 'NO_SHOW'
                  )
                 LEFT JOIN patients p
                   ON p.patient_id = a.patient_id
@@ -201,13 +200,15 @@ def handler(event, context):
                     "appointment_id": row["appointment_id"],
                     "booking_reference": row["booking_reference"],
                     "status": row["appointment_status"],
-                    "can_check_in": (
+                    "can_complete": (
                         row["appointment_status"] == "CONFIRMED"
-                        and row["start_at"] - timedelta(hours=2) <= current_time
-                        < row["end_at"] + timedelta(minutes=15)
+                        and row["start_at"] <= current_time
+                    ),
+                    "can_mark_no_show": (
+                        row["appointment_status"] == "CONFIRMED"
+                        and row["end_at"] <= current_time
                     ),
                     "booked_at": row["booked_at"],
-                    "checked_in_at": row["checked_in_at"],
                     "completed_at": row["completed_at"],
                     "patient": {
                         "patient_id": row["patient_id"],

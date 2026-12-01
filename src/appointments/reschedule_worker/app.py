@@ -14,6 +14,8 @@ logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 
 ssm = boto3.client("ssm")
 cloudwatch = boto3.client("cloudwatch")
+stepfunctions = boto3.client("stepfunctions")
+RESCHEDULE_STATE_MACHINE_ARN = os.getenv("RESCHEDULE_STATE_MACHINE_ARN", "")
 
 DB_HOST = os.environ["DB_HOST"]
 DB_NAME = os.getenv("DB_NAME", "medislot")
@@ -642,6 +644,64 @@ def mark_recovery_required(operation_id, error):
 
 
 
+
+def recover_initiated_operation(operation_id):
+    """Start a saga whose DB intent committed but Step Functions did not start.
+
+    The operation ID is the deterministic Step Functions execution name. If the
+    original start call succeeded but its response was lost, ExecutionAlreadyExists
+    prevents a duplicate saga. A still-running execution is linked back to RDS.
+    Terminal executions that left the operation INITIATED are surfaced for manual
+    reconciliation rather than being silently retried with a second saga.
+    """
+    if not RESCHEDULE_STATE_MACHINE_ARN:
+        raise RuntimeError("RESCHEDULE_STATE_MACHINE_ARN is not configured")
+
+    execution_arn = (
+        RESCHEDULE_STATE_MACHINE_ARN.replace(":stateMachine:", ":execution:")
+        + ":" + operation_id
+    )
+    try:
+        result = stepfunctions.start_execution(
+            stateMachineArn=RESCHEDULE_STATE_MACHINE_ARN,
+            name=operation_id,
+            input=json.dumps({"operation_id": operation_id}),
+        )
+        execution_arn = result["executionArn"]
+    except stepfunctions.exceptions.ExecutionAlreadyExists:
+        execution = stepfunctions.describe_execution(executionArn=execution_arn)
+        if execution.get("status") != "RUNNING":
+            connection = get_connection()
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE reschedule_operations
+                           SET status='RECOVERY_REQUIRED',
+                               recovery_attempts=recovery_attempts+1,
+                               last_error=%s
+                           WHERE operation_id=%s AND status='INITIATED'""",
+                        ("A prior Step Functions execution is terminal while the operation remains INITIATED; manual reconciliation required.", operation_id),
+                    )
+                connection.commit()
+            finally:
+                connection.close()
+            return {"operation_id": operation_id, "status": "RECOVERY_REQUIRED"}
+
+    connection = get_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """UPDATE reschedule_operations
+                   SET step_functions_execution_arn=%s
+                   WHERE operation_id=%s AND status='INITIATED'
+                     AND (step_functions_execution_arn IS NULL OR step_functions_execution_arn='')""",
+                (execution_arn, operation_id),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+    return {"operation_id": operation_id, "status": "EXECUTION_STARTED", "execution_arn": execution_arn}
+
 def recover_pending_operations():
     """Recover stale sagas: compensate uncommitted target holds or resume forward."""
     connection = get_connection()
@@ -649,7 +709,7 @@ def recover_pending_operations():
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT operation_id,status FROM reschedule_operations "
-                "WHERE status IN ('APPOINTMENT_UPDATED','RECOVERY_REQUIRED',"
+                "WHERE status IN ('INITIATED','APPOINTMENT_UPDATED','RECOVERY_REQUIRED',"
                 "'ORIGINAL_SLOT_RELEASED','TARGET_RESERVED') "
                 "AND updated_at < DATE_SUB(NOW(), INTERVAL 10 MINUTE) "
                 "ORDER BY updated_at LIMIT 25"
@@ -663,6 +723,10 @@ def recover_pending_operations():
     for item in pending:
         operation_id = item["operation_id"]
         try:
+            if item["status"] == "INITIATED":
+                outcome = recover_initiated_operation(operation_id)
+                results.append({"operation_id": operation_id, "status": outcome["status"]})
+                continue
             if item["status"] == "TARGET_RESERVED":
                 outcome = compensate_target(operation_id)
                 results.append({"operation_id": operation_id, "status": outcome["status"]})

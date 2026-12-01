@@ -234,6 +234,9 @@ def dashboard_csrf_token():
     )
 
 
+app.jinja_env.globals["dashboard_csrf_token"] = dashboard_csrf_token
+
+
 def dashboard_csrf_valid():
     submitted = request.form.get("csrf_token", "")
     expected = session.get("dashboard_csrf_token", "")
@@ -777,19 +780,19 @@ def doctor_cancel_appointment(appointment_id):
     return redirect(url_for("doctor_appointments"))
 
 
-@app.route("/doctor/appointments/<int:appointment_id>/check-in", methods=["POST"])
+@app.route("/doctor/appointments/<int:appointment_id>/no-show", methods=["POST"])
 @doctor_required
-def doctor_check_in_appointment(appointment_id):
+def doctor_mark_no_show_appointment(appointment_id):
     if not dashboard_csrf_valid():
         flash("Your request could not be verified. Refresh the page and try again.", "error")
     else:
         data, status = call_doctor_api(
-            "POST", f"/appointments/{appointment_id}/check-in", json={}
+            "POST", f"/appointments/{appointment_id}/no-show", json={}
         )
         if status == 200:
-            flash("Patient marked as arrived.", "success")
+            flash("Appointment marked as NO_SHOW.", "success")
         else:
-            flash(data.get("message", "Unable to check in this patient."), "error")
+            flash(data.get("message", "Unable to mark this appointment as no-show."), "error")
     return redirect(url_for(
         "schedule",
         date=request.form.get("schedule_date") or None,
@@ -1552,6 +1555,58 @@ def blackout_dates():
         csrf_token=dashboard_csrf_token(),
         active_page="blackout_dates",
     )
+
+
+@app.route("/notifications")
+def notifications():
+    role = session.get("role")
+    if role == "PATIENT":
+        if not session.get("access_token"):
+            return redirect(url_for("login", role="patient"))
+    elif role == "DOCTOR":
+        if not session.get("access_token"):
+            return redirect(url_for("login", role="doctor"))
+    else:
+        return redirect(url_for("index"))
+
+    data, status = call_doctor_api("GET", "/notifications")
+    items = data.get("notifications", []) if status == 200 else []
+    if status != 200:
+        flash(data.get("message", "Unable to load notifications."), "error")
+    return render_template(
+        "notifications.html",
+        notifications=items,
+        unread_count=sum(1 for item in items if not item.get("is_read")),
+        active_page="notifications",
+        role_label="PATIENT" if role == "PATIENT" else "DOCTOR",
+    )
+
+
+@app.route("/notifications/<int:notification_id>/read", methods=["POST"])
+def mark_notification_read(notification_id):
+    if not session.get("access_token") or session.get("role") not in ("PATIENT", "DOCTOR"):
+        return redirect(url_for("index"))
+    if not dashboard_csrf_valid():
+        flash("Your session token expired. Please try again.", "error")
+        return redirect(url_for("notifications"))
+    data, status = call_doctor_api("POST", f"/notifications/{notification_id}/read", json={})
+    if status != 200:
+        flash(data.get("message", "Unable to update notification."), "error")
+    return redirect(url_for("notifications"))
+
+
+@app.route("/notifications/read-all", methods=["POST"])
+def mark_all_notifications_read():
+    if not session.get("access_token") or session.get("role") not in ("PATIENT", "DOCTOR"):
+        return redirect(url_for("index"))
+    if not dashboard_csrf_valid():
+        flash("Your session token expired. Please try again.", "error")
+        return redirect(url_for("notifications"))
+    data, status = call_doctor_api("POST", "/notifications/read-all", json={})
+    if status != 200:
+        flash(data.get("message", "Unable to update notifications."), "error")
+    return redirect(url_for("notifications"))
+
 
 @app.route("/logout", methods=["GET", "POST"])
 def logout():

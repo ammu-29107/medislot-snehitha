@@ -47,6 +47,8 @@ Refresh tokens are reusable for a fixed seven-day session lifetime; refresh does
 | POST | `/doctors/me/blackout-dates` | DOCTOR | Create a blackout period |
 | DELETE | `/doctors/me/blackout-dates/{blackoutId}` | DOCTOR | Remove own blackout period |
 | GET | `/doctors/me/appointments` | DOCTOR | View own appointments |
+| POST | `/appointments/{appointmentId}/complete` | DOCTOR | Mark an attended appointment COMPLETED |
+| POST | `/appointments/{appointmentId}/no-show` | DOCTOR | Mark a patient who did not attend after slot end as NO_SHOW |
 | POST | `/doctors/me/slots/{slotId}/cancel` | DOCTOR | Cancel own slot and process affected appointments |
 
 The blackout-date collection uses POST to create and DELETE by identifier to remove. No separate endpoint is proposed unless a distinct read/update operation is required by the final product contract.
@@ -114,3 +116,7 @@ Use consistent JSON response envelopes and structured error codes. Relevant outc
 - `5xx` unexpected server/dependency failure.
 
 Exact response schemas, pagination conventions, and rate limits should be specified before implementation of each endpoint.
+
+## 10. Frozen appointment lifecycle and attendance outcomes
+
+The only appointment status values are `CONFIRMED`, `COMPLETED`, `CANCELLED_BY_PATIENT`, `CANCELLED_BY_DOCTOR`, and `NO_SHOW`. No intermediate `PRESENT` or `CHECKED_IN` status is used. The doctor marks an attended consultation `COMPLETED`. After the slot ends, the doctor may mark a still-`CONFIRMED` appointment `NO_SHOW`. If it remains `CONFIRMED`, the scheduled sweeper marks it `NO_SHOW` 30 minutes after slot end and alerts the doctor.

@@ -11,11 +11,25 @@ MediSlot is an AWS-based doctor appointment scheduling application with patient 
 - Infrastructure is managed through CloudFormation. Private Lambda workloads use VPC endpoints; this project does not use a NAT Gateway.
 - Existing M1–M5 behavior must remain intact when adding M6 features.
 
+
+## Appointment Lambda boundaries
+
+- `appointments`: authenticated HTTP API operations.
+- `reschedule-worker`: Step Functions saga steps, compensation and recovery.
+- `appointment-maintenance`: waitlist promotion, offer expiry and no-show evaluation.
+- `appointment-notifications`: SQS notification delivery, customized SES email, dashboard notifications, dispatch deduplication and reminder generation.
+- `outbox-publisher`: MySQL transactional outbox to EventBridge.
+- `inventory-projector`: MySQL inventory outbox to the DynamoDB slot projection.
+
+These are business-capability boundaries. Milestone numbers are not used as runtime Lambda names.
+
 ## Milestones
 
 - M1–M4: foundation, database, doctor/patient workflows and authentication.
 - M5: appointment lifecycle, refunds, slot inventory projection and dashboards (merged baseline `93ac6cf`).
 - M6: reschedule saga, FIFO waitlist and exclusive holds, asynchronous notifications, reminders, no-show sweeper and required metrics/tests.
+
+See [`docs/PROJECT-REVIEW-NEXT-STEPS.md`](docs/PROJECT-REVIEW-NEXT-STEPS.md) for the current architecture review, completed refactor summary, validation status and prioritized follow-up work.
 
 ## Local validation
 
@@ -26,9 +40,3 @@ py -m compileall -q src dashboard tests
 py -m pytest -q
 git diff --check
 ```
-
-## M6 deployment and verification
-
-Read [`docs/M6-INTEGRATION-GUIDE.md`](docs/M6-INTEGRATION-GUIDE.md) before deployment. It covers SSM business-rule parameters, the idempotent database migration, CloudFormation deployment, endpoint requirements, and the M6 end-to-end verification gate.
-
-The official Milestone 7 requirements were not included in the supplied project record. See [`docs/M7-READINESS.md`](docs/M7-READINESS.md); do not invent M7 scope before its acceptance criteria are supplied.

@@ -44,13 +44,21 @@ Parameters:
     Type: String
     Description: S3 key for the reschedule worker Lambda
 
-  M6ProcessorCodeKey:
+  AppointmentMaintenanceCodeKey:
     Type: String
-    Description: S3 key for the M6 asynchronous processor Lambda
+    Description: S3 key for the appointment maintenance Lambda
+
+  AppointmentNotificationsCodeKey:
+    Type: String
+    Description: S3 key for the appointment notifications Lambda
 
   NotificationDispatchTableName:
     Type: String
     Description: Existing DynamoDB notification dispatch table
+
+  SesFromEmail:
+    Type: String
+    Description: Verified SES sender email address for MediSlot transactional notifications
 
 Resources:
 
@@ -382,6 +390,14 @@ Resources:
                 Action:
                   - cloudwatch:PutMetricData
                 Resource: '*'
+              - Effect: Allow
+                Action:
+                  - states:StartExecution
+                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${ProjectName}-${Environment}-reschedule-saga'
+              - Effect: Allow
+                Action:
+                  - states:DescribeExecution
+                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${ProjectName}-${Environment}-reschedule-saga:*'
 
   RescheduleWorkerFunction:
     Type: AWS::Lambda::Function
@@ -413,6 +429,7 @@ Resources:
           DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
           PROJECT_NAME: !Ref ProjectName
           ENVIRONMENT: !Ref Environment
+          RESCHEDULE_STATE_MACHINE_ARN: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${ProjectName}-${Environment}-reschedule-saga'
           LOG_LEVEL: INFO
 
   RescheduleStateMachineRole:
@@ -611,14 +628,23 @@ Resources:
       Name: !Sub '${ProjectName}-${Environment}-notification-events'
       EventPattern:
         source: ['medislot.appointments']
+        detail-type:
+          - APPOINTMENT_CONFIRMED
+          - AppointmentBooked
+          - AppointmentRescheduled
+          - APPOINTMENT_CANCELLED
+          - WaitlistHoldOfferIssued
+          - WaitlistHoldOfferExpired
+          - AppointmentReminderDue
+          - AppointmentNoShow
       Targets:
         - Id: NotificationQueueTarget
           Arn: !GetAtt NotificationQueue.Arn
 
-  M6ProcessorExecutionRole:
+  AppointmentMaintenanceExecutionRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Sub '${ProjectName}-${Environment}-m6-processor-role'
+      RoleName: !Sub '${ProjectName}-${Environment}-appointment-maintenance-role'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -628,7 +654,7 @@ Resources:
       ManagedPolicyArns:
         - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
       Policies:
-        - PolicyName: M6ProcessorRuntime
+        - PolicyName: AppointmentMaintenanceRuntime
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
@@ -636,30 +662,83 @@ Resources:
                 Action: [ssm:GetParameter]
                 Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/${Environment}/*'
               - Effect: Allow
-                Action: [sns:Publish]
-                Resource: [!Ref PatientNotificationTopic, !Ref DoctorNotificationTopic]
+                Action: [cloudwatch:PutMetricData]
+                Resource: '*'
+
+  AppointmentMaintenanceFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProjectName}-${Environment}-appointment-maintenance'
+      Runtime: python3.12
+      Handler: app.handler
+      Role: !GetAtt AppointmentMaintenanceExecutionRole.Arn
+      Timeout: 60
+      MemorySize: 512
+      Code:
+        S3Bucket: !Ref ArtifactsBucketName
+        S3Key: !Ref AppointmentMaintenanceCodeKey
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: {Fn::Sub: '${NetworkStackName}-LambdaSecurityGroupId'}
+        SubnetIds:
+          - Fn::ImportValue: {Fn::Sub: '${NetworkStackName}-PrivateSubnetAId'}
+          - Fn::ImportValue: {Fn::Sub: '${NetworkStackName}-PrivateSubnetBId'}
+      Environment:
+        Variables:
+          DB_HOST: !Ref DatabaseHost
+          DB_PORT: '3306'
+          DB_NAME: medislot
+          DB_USER: !Ref DatabaseUsername
+          DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
+          PROJECT_NAME: !Ref ProjectName
+          ENVIRONMENT: !Ref Environment
+          LOG_LEVEL: INFO
+
+  AppointmentNotificationsExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-${Environment}-appointment-notifications-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
+      Policies:
+        - PolicyName: AppointmentNotificationsRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
               - Effect: Allow
-                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+                Action: [ssm:GetParameter]
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/${Environment}/*'
+              - Effect: Allow
+                Action: [ses:SendEmail]
+                Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SesFromEmail}'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
                 Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationDispatchTableName}'
               - Effect: Allow
                 Action: [cloudwatch:PutMetricData]
                 Resource: '*'
               - Effect: Allow
-                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility]
                 Resource: !GetAtt NotificationQueue.Arn
 
-  M6ProcessorFunction:
+  AppointmentNotificationsFunction:
     Type: AWS::Lambda::Function
     Properties:
-      FunctionName: !Sub '${ProjectName}-${Environment}-m6-processor'
+      FunctionName: !Sub '${ProjectName}-${Environment}-appointment-notifications'
       Runtime: python3.12
       Handler: app.handler
-      Role: !GetAtt M6ProcessorExecutionRole.Arn
+      Role: !GetAtt AppointmentNotificationsExecutionRole.Arn
       Timeout: 60
       MemorySize: 512
       Code:
         S3Bucket: !Ref ArtifactsBucketName
-        S3Key: !Ref M6ProcessorCodeKey
+        S3Key: !Ref AppointmentNotificationsCodeKey
       VpcConfig:
         SecurityGroupIds:
           - Fn::ImportValue: {Fn::Sub: '${NetworkStackName}-LambdaSecurityGroupId'}
@@ -674,8 +753,7 @@ Resources:
           DB_USER: !Ref DatabaseUsername
           DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
           NOTIFICATION_DISPATCH_TABLE: !Ref NotificationDispatchTableName
-          PATIENT_NOTIFICATION_TOPIC_ARN: !Ref PatientNotificationTopic
-          DOCTOR_NOTIFICATION_TOPIC_ARN: !Ref DoctorNotificationTopic
+          SES_FROM_EMAIL: !Ref SesFromEmail
           PROJECT_NAME: !Ref ProjectName
           ENVIRONMENT: !Ref Environment
           LOG_LEVEL: INFO
@@ -684,8 +762,10 @@ Resources:
     Type: AWS::Lambda::EventSourceMapping
     Properties:
       EventSourceArn: !GetAtt NotificationQueue.Arn
-      FunctionName: !Ref M6ProcessorFunction
+      FunctionName: !Ref AppointmentNotificationsFunction
       BatchSize: 5
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
       Enabled: true
 
   WaitlistPromotionDeadLetterQueue:
@@ -718,23 +798,23 @@ Resources:
         source: ['medislot.appointments']
         detail-type: ['SlotSeatFreed']
       Targets:
-        - Id: WaitlistPromotionLambda
-          Arn: !GetAtt M6ProcessorFunction.Arn
+        - Id: AppointmentMaintenanceLambda
+          Arn: !GetAtt AppointmentMaintenanceFunction.Arn
           DeadLetterConfig:
             Arn: !GetAtt WaitlistPromotionDeadLetterQueue.Arn
 
   WaitlistPromotionPermission:
     Type: AWS::Lambda::Permission
     Properties:
-      FunctionName: !Ref M6ProcessorFunction
+      FunctionName: !Ref AppointmentMaintenanceFunction
       Action: lambda:InvokeFunction
       Principal: events.amazonaws.com
       SourceArn: !GetAtt WaitlistPromotionRule.Arn
 
-  M6ScheduleRole:
+  AppointmentJobsScheduleRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Sub '${ProjectName}-${Environment}-m6-scheduler-role'
+      RoleName: !Sub '${ProjectName}-${Environment}-appointment-jobs-scheduler-role'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -742,13 +822,15 @@ Resources:
             Principal: {Service: scheduler.amazonaws.com}
             Action: sts:AssumeRole
       Policies:
-        - PolicyName: InvokeM6Processor
+        - PolicyName: InvokeAppointmentJobs
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
                 Action: [lambda:InvokeFunction]
-                Resource: !GetAtt M6ProcessorFunction.Arn
+                Resource:
+                  - !GetAtt AppointmentMaintenanceFunction.Arn
+                  - !GetAtt AppointmentNotificationsFunction.Arn
 
   WaitlistExpirySchedule:
     Type: AWS::Scheduler::Schedule
@@ -758,8 +840,8 @@ Resources:
       State: ENABLED
       FlexibleTimeWindow: {Mode: 'OFF'}
       Target:
-        Arn: !GetAtt M6ProcessorFunction.Arn
-        RoleArn: !GetAtt M6ScheduleRole.Arn
+        Arn: !GetAtt AppointmentMaintenanceFunction.Arn
+        RoleArn: !GetAtt AppointmentJobsScheduleRole.Arn
         Input: '{"action":"expire_offers"}'
 
   ReminderSchedule:
@@ -770,8 +852,8 @@ Resources:
       State: ENABLED
       FlexibleTimeWindow: {Mode: 'OFF'}
       Target:
-        Arn: !GetAtt M6ProcessorFunction.Arn
-        RoleArn: !GetAtt M6ScheduleRole.Arn
+        Arn: !GetAtt AppointmentNotificationsFunction.Arn
+        RoleArn: !GetAtt AppointmentJobsScheduleRole.Arn
         Input: '{"action":"dispatch_reminders"}'
 
   NoShowSchedule:
@@ -782,8 +864,8 @@ Resources:
       State: ENABLED
       FlexibleTimeWindow: {Mode: 'OFF'}
       Target:
-        Arn: !GetAtt M6ProcessorFunction.Arn
-        RoleArn: !GetAtt M6ScheduleRole.Arn
+        Arn: !GetAtt AppointmentMaintenanceFunction.Arn
+        RoleArn: !GetAtt AppointmentJobsScheduleRole.Arn
         Input: '{"action":"process_no_shows"}'
 
   RescheduleRecoveryScheduleRole:
@@ -901,13 +983,13 @@ Resources:
           Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
       Target: !Sub 'integrations/${AppointmentsIntegration}'
 
-  DoctorCheckInAppointmentRoute:
+  DoctorNoShowAppointmentRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:
       ApiId:
         Fn::ImportValue:
           Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
-      RouteKey: 'POST /appointments/{appointmentId}/check-in'
+      RouteKey: 'POST /appointments/{appointmentId}/no-show'
       AuthorizationType: CUSTOM
       AuthorizerId:
         Fn::ImportValue:

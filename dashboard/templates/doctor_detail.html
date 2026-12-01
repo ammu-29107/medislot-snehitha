@@ -270,7 +270,7 @@
 
                                         <div class="slot-period-heading">
                                             <h4>{{ period.name }}</h4>
-                                            <span>{{ period.slots|length }} available</span>
+                                            <span>{{ period.slots|length }} slots listed</span>
                                         </div>
 
                                         <div class="slot-period-grid">
@@ -312,10 +312,20 @@
                                                             <button class="btn btn-primary btn-small" type="submit" onclick="return confirm('Confirm booking this consultation slot?');">Book slot</button>
                                                         </form>
                                                     {% else %}
-                                                        <span class="slot-booking-unavailable">Fully booked</span>
-                                                        <form method="POST" action="{{ url_for('patient_join_waitlist', slot_id=slot.slot_id) }}">
+                                                        <div class="slot-full-notice">
+                                                            <strong>Slot full</strong>
+                                                            <p>
+                                                                No seats are currently available.
+                                                                Click below to join the waitlist.
+                                                            </p>
+                                                        </div>
+
+                                                        <form method="POST"
+                                                            action="{{ url_for('patient_join_waitlist', slot_id=slot.slot_id) }}">
                                                             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                                                            <button class="btn btn-secondary btn-small" type="submit">Join waitlist</button>
+                                                            <button class="btn btn-secondary btn-small" type="submit">
+                                                                Join waitlist
+                                                            </button>
                                                         </form>
                                                     {% endif %}
 

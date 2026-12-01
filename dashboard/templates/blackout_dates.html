@@ -68,7 +68,6 @@
                         <div><strong>{{ blackout_preview.appointments_to_cancel }}</strong><span>Appointments to cancel</span></div>
                         <div><strong>₹{{ blackout_preview.refund_total_estimate }}</strong><span>Estimated full refunds</span></div>
                         <div><strong>{{ blackout_preview.active_holds }}</strong><span>Active holds</span></div>
-                        <div><strong>{{ blackout_preview.checked_in_appointments }}</strong><span>Patients already arrived</span></div>
                         <div><strong>{{ blackout_preview.started_slots }}</strong><span>Slots already started</span></div>
                     </div>
                     {% if blackout_preview.slots %}
@@ -98,8 +97,8 @@
                     {% else %}
                         <p class="inline-notice">No existing slots overlap this blackout. The period will still prevent future slot generation.</p>
                     {% endif %}
-                    {% if blackout_preview.active_holds or blackout_preview.checked_in_appointments or blackout_preview.started_slots %}
-                        <div class="inline-notice notice-warning">Activation is blocked while affected slots have active holds, patients who have already checked in, or slots that have already started. Resolve those items and preview again.</div>
+                    {% if blackout_preview.active_holds or blackout_preview.started_slots %}
+                        <div class="inline-notice notice-warning">Activation is blocked while affected slots have active holds, slots that have already started. Resolve those items and preview again.</div>
                     {% else %}
                         <form method="POST" action="{{ url_for('blackout_dates') }}" class="blackout-confirm-form" onsubmit="return confirm('Activate this blackout? Confirmed appointments listed above will be cancelled and their full refund entitlements recorded.');">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

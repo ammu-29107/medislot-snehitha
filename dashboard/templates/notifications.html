@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Notifications | MediSlot{% endblock %}
+{% set active_page = 'notifications' %}
+{% block body %}
+<div class="app-layout {{ 'patient-app-layout' if role_label == 'PATIENT' else '' }}">
+    {% if role_label == 'PATIENT' %}{% include "_patient_sidebar.html" %}{% else %}{% include "_sidebar.html" %}{% endif %}
+    <main class="main-content">
+        <header class="topbar">
+            <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
+            <div><span class="topbar-label">{{ role_label }} PORTAL</span><h2>Notifications</h2></div>
+            {% if unread_count %}
+            <form method="post" action="{{ url_for('mark_all_notifications_read') }}">
+                <input type="hidden" name="csrf_token" value="{{ dashboard_csrf_token() }}">
+                <button class="btn btn-secondary" type="submit">Mark all as read</button>
+            </form>
+            {% endif %}
+        </header>
+        <section class="page-content">
+            <div class="section-heading">
+                <div><h3>Your updates</h3><p>{{ unread_count }} unread notification(s)</p></div>
+            </div>
+            {% if notifications %}
+                <div class="card-list">
+                {% for item in notifications %}
+                    <article class="content-card" style="margin-bottom:12px;{% if not item.is_read %}border-left:4px solid #2563eb;{% endif %}">
+                        <div class="card-header">
+                            <div><h3>{{ item.title }}</h3><p>{{ item.message }}</p></div>
+                            {% if not item.is_read %}
+                            <form method="post" action="{{ url_for('mark_notification_read', notification_id=item.notification_id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ dashboard_csrf_token() }}">
+                                <button class="btn btn-secondary" type="submit">Mark as read</button>
+                            </form>
+                            {% else %}<span class="status-badge">Read</span>{% endif %}
+                        </div>
+                        <small>{{ item.created_at|ist_datetime }}</small>
+                    </article>
+                {% endfor %}
+                </div>
+            {% else %}
+                <div class="empty-state"><h3>You're all caught up</h3><p>Appointment updates and reminders will appear here.</p></div>
+            {% endif %}
+        </section>
+    </main>
+</div>
+{% endblock %}

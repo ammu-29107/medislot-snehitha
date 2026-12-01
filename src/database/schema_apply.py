@@ -269,7 +269,7 @@ def ensure_slot_inventory_schema(cursor):
 
 
 def ensure_schedule_and_attendance_schema(cursor):
-    """Add slot closure metadata and doctor attendance timestamps/status."""
+    """Additive-only schedule and attendance columns; safe before app rollout."""
     changes = 0
 
     column_definitions = {
@@ -301,6 +301,16 @@ def ensure_schedule_and_attendance_schema(cursor):
                 )
                 changes += 1
 
+    return changes
+
+
+def contract_appointment_status_enum(cursor):
+    """Remove the legacy CHECKED_IN value after all application consumers deploy.
+
+    Existing CHECKED_IN appointments are retained as CONFIRMED so a doctor can
+    record the terminal COMPLETED/NO_SHOW outcome under the frozen lifecycle.
+    This operation is deliberately separated from the expand migration.
+    """
     cursor.execute(
         """
         SELECT COLUMN_TYPE
@@ -311,23 +321,29 @@ def ensure_schedule_and_attendance_schema(cursor):
         """
     )
     status_column = cursor.fetchone()
-    if status_column and "CHECKED_IN" not in status_column[0]:
-        cursor.execute(
-            """
-            ALTER TABLE appointments
-            MODIFY COLUMN status ENUM(
-                'CONFIRMED',
-                'CHECKED_IN',
-                'COMPLETED',
-                'CANCELLED_BY_PATIENT',
-                'CANCELLED_BY_DOCTOR',
-                'NO_SHOW'
-            ) NOT NULL DEFAULT 'CONFIRMED'
-            """
-        )
-        changes += 1
+    if not status_column:
+        raise RuntimeError("appointments.status column is missing")
 
-    return changes
+    column_type = status_column[0]
+    if "CHECKED_IN" not in column_type:
+        return 0
+
+    cursor.execute(
+        "UPDATE appointments SET status='CONFIRMED' WHERE status='CHECKED_IN'"
+    )
+    cursor.execute(
+        """
+        ALTER TABLE appointments
+        MODIFY COLUMN status ENUM(
+            'CONFIRMED',
+            'COMPLETED',
+            'CANCELLED_BY_PATIENT',
+            'CANCELLED_BY_DOCTOR',
+            'NO_SHOW'
+        ) NOT NULL DEFAULT 'CONFIRMED'
+        """
+    )
+    return 1
 
 
 
@@ -387,6 +403,10 @@ def handler(event, context):
     db_user = os.environ["DB_USER"]
     password_parameter = os.environ["DB_PASSWORD_PARAMETER"]
 
+    phase = str((event or {}).get("phase", "expand")).strip().lower()
+    if phase not in ("expand", "contract"):
+        raise ValueError("phase must be either 'expand' or 'contract'")
+
     package_dir = Path(__file__).parent
     schema_path = package_dir / "schema.sql"
     seed_path = package_dir / "seed.sql"
@@ -413,23 +433,21 @@ def handler(event, context):
 
     try:
         with connection.cursor() as cursor:
+            if phase == "contract":
+                status_changes = contract_appointment_status_enum(cursor)
+                return {
+                    "status": "SUCCESS",
+                    "phase": phase,
+                    "database": db_name,
+                    "appointment_status_enum_changes": status_changes,
+                }
+
             schema_statements = execute_sql_file(cursor, schema_path)
-
-            patient_migration_changes = (
-                ensure_patient_domain_schema(cursor)
-            )
-            appointment_migration_changes = (
-                ensure_appointments_schema(cursor)
-            )
-
-            slot_inventory_migration_changes = (
-                ensure_slot_inventory_schema(cursor)
-            )
-            schedule_attendance_migration_changes = (
-                ensure_schedule_and_attendance_schema(cursor)
-            )
+            patient_migration_changes = ensure_patient_domain_schema(cursor)
+            appointment_migration_changes = ensure_appointments_schema(cursor)
+            slot_inventory_migration_changes = ensure_slot_inventory_schema(cursor)
+            schedule_attendance_migration_changes = ensure_schedule_and_attendance_schema(cursor)
             reschedule_migration_changes = ensure_reschedule_schema(cursor)
-
             seed_statements = execute_sql_file(cursor, seed_path)
 
         migration_changes = (
@@ -441,32 +459,21 @@ def handler(event, context):
         )
 
         logger.info(
-            "Schema and reference data applied successfully to '%s'. "
-            "schema_statements=%s seed_statements=%s "
-            "patient_migration_changes=%s "
-            "appointment_migration_changes=%s "
-            "slot_inventory_migration_changes=%s "
-            "schedule_attendance_migration_changes=%s "
-            "reschedule_migration_changes=%s",
-            db_name,
-            schema_statements,
-            seed_statements,
-            patient_migration_changes,
-            appointment_migration_changes,
-            slot_inventory_migration_changes,
-            schedule_attendance_migration_changes,
-            reschedule_migration_changes,
+            "Expand schema applied to '%s'. schema_statements=%s seed_statements=%s "
+            "patient_changes=%s appointment_changes=%s inventory_changes=%s "
+            "schedule_changes=%s reschedule_changes=%s",
+            db_name, schema_statements, seed_statements, patient_migration_changes,
+            appointment_migration_changes, slot_inventory_migration_changes,
+            schedule_attendance_migration_changes, reschedule_migration_changes,
         )
-
         return {
             "status": "SUCCESS",
+            "phase": phase,
             "database": db_name,
             "schema_statements_executed": schema_statements,
             "seed_statements_executed": seed_statements,
             "patient_migration_changes": patient_migration_changes,
-            "appointment_migration_changes": (
-                appointment_migration_changes
-            ),
+            "appointment_migration_changes": appointment_migration_changes,
             "slot_inventory_migration_changes": slot_inventory_migration_changes,
             "schedule_attendance_migration_changes": schedule_attendance_migration_changes,
             "reschedule_migration_changes": reschedule_migration_changes,

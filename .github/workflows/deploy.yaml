@@ -20,6 +20,7 @@ on:
 
   push:
     branches:
+      - main
       - feature/*
       - fix/*
     paths:
@@ -82,9 +83,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+
   deploy-network:
     name: Deploy network stack
-    if: startsWith(github.ref, 'refs/heads/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: validate
     runs-on: ubuntu-latest
 
@@ -131,7 +133,7 @@ jobs:
 
   deploy-data:
     name: Deploy database and data resources
-    if: startsWith(github.ref, 'refs/heads/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: deploy-network
     runs-on: ubuntu-latest
 
@@ -471,7 +473,7 @@ jobs:
 
   deploy-auth:
     name: Package and deploy authentication API
-    if: startsWith(github.ref, 'refs/heads/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: deploy-data
     runs-on: ubuntu-latest
 
@@ -517,6 +519,11 @@ jobs:
 
           if [[ -z "$JWT_SIGNING_SECRET" ]]; then
             echo "JWT_SIGNING_SECRET GitHub secret is missing."
+            exit 1
+          fi
+
+          if (( ${#JWT_SIGNING_SECRET} < 32 )); then
+            echo "JWT_SIGNING_SECRET must contain at least 32 characters."
             exit 1
           fi
 
@@ -728,7 +735,7 @@ jobs:
 
   deploy-doctor:
     name: Package and deploy doctor APIs
-    if: startsWith(github.ref, 'refs/heads/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: deploy-auth
     runs-on: ubuntu-latest
 
@@ -923,7 +930,7 @@ jobs:
 
   deploy-patient:
     name: Package and deploy patient portal APIs
-    if: startsWith(github.ref, 'refs/heads/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: deploy-doctor
     runs-on: ubuntu-latest
 
@@ -1033,8 +1040,8 @@ jobs:
 
   deploy-dashboard:
     name: Package and deploy dashboard
-    if: startsWith(github.ref, 'refs/heads/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: deploy-patient
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [deploy-patient, deploy-appointments]
     runs-on: ubuntu-latest
 
     permissions:
@@ -1287,8 +1294,8 @@ jobs:
 
   deploy-appointments:
     name: Package and deploy appointment APIs
-    if: startsWith(github.ref, 'refs/heads/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: deploy-patient
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: deploy-data
     runs-on: ubuntu-latest
 
     permissions:
@@ -1452,26 +1459,47 @@ jobs:
 
           echo "reschedule_worker_key=${KEY}" >> "$GITHUB_OUTPUT"
 
-      - name: Package M6 asynchronous processor Lambda
+      - name: Package appointment maintenance Lambda
         shell: bash
         run: |
           set -euo pipefail
-          PACKAGE_DIR="$RUNNER_TEMP/appointments-m6-processor"
+          PACKAGE_DIR="$RUNNER_TEMP/appointment-maintenance"
           mkdir -p "$PACKAGE_DIR"
-          python -m pip install --disable-pip-version-check -r src/appointments/m6_processor/requirements.txt --target "$PACKAGE_DIR"
-          cp src/appointments/m6_processor/app.py "$PACKAGE_DIR/app.py"
-          (cd "$PACKAGE_DIR" && zip -qr "$RUNNER_TEMP/appointments-m6-processor.zip" .)
+          python -m pip install --disable-pip-version-check -r src/appointments/appointment_maintenance/requirements.txt --target "$PACKAGE_DIR"
+          cp src/appointments/appointment_maintenance/app.py "$PACKAGE_DIR/app.py"
+          (cd "$PACKAGE_DIR" && zip -qr "$RUNNER_TEMP/appointment-maintenance.zip" .)
 
-      - name: Upload M6 asynchronous processor package
-        id: m6_processor_package
+      - name: Upload appointment maintenance package
+        id: appointment_maintenance_package
         shell: bash
         env:
           ARTIFACTS_BUCKET: ${{ steps.data.outputs.artifacts_bucket }}
         run: |
           set -euo pipefail
-          KEY="lambda/appointments/m6-processor-${GITHUB_SHA}.zip"
-          aws s3 cp "$RUNNER_TEMP/appointments-m6-processor.zip" "s3://${ARTIFACTS_BUCKET}/${KEY}"
-          echo "m6_processor_key=${KEY}" >> "$GITHUB_OUTPUT"
+          KEY="lambda/appointments/appointment-maintenance-${GITHUB_SHA}.zip"
+          aws s3 cp "$RUNNER_TEMP/appointment-maintenance.zip" "s3://${ARTIFACTS_BUCKET}/${KEY}"
+          echo "appointment_maintenance_key=${KEY}" >> "$GITHUB_OUTPUT"
+
+      - name: Package appointment notifications Lambda
+        shell: bash
+        run: |
+          set -euo pipefail
+          PACKAGE_DIR="$RUNNER_TEMP/appointment-notifications"
+          mkdir -p "$PACKAGE_DIR"
+          python -m pip install --disable-pip-version-check -r src/appointments/appointment_notifications/requirements.txt --target "$PACKAGE_DIR"
+          cp src/appointments/appointment_notifications/app.py "$PACKAGE_DIR/app.py"
+          (cd "$PACKAGE_DIR" && zip -qr "$RUNNER_TEMP/appointment-notifications.zip" .)
+
+      - name: Upload appointment notifications package
+        id: appointment_notifications_package
+        shell: bash
+        env:
+          ARTIFACTS_BUCKET: ${{ steps.data.outputs.artifacts_bucket }}
+        run: |
+          set -euo pipefail
+          KEY="lambda/appointments/appointment-notifications-${GITHUB_SHA}.zip"
+          aws s3 cp "$RUNNER_TEMP/appointment-notifications.zip" "s3://${ARTIFACTS_BUCKET}/${KEY}"
+          echo "appointment_notifications_key=${KEY}" >> "$GITHUB_OUTPUT"
 
       - name: Upload appointment API package
         id: package
@@ -1537,10 +1565,17 @@ jobs:
           OUTBOX_PUBLISHER_KEY: ${{ steps.outbox_package.outputs.outbox_publisher_key }}
           INVENTORY_PROJECTOR_KEY: ${{ steps.inventory_projector_package.outputs.inventory_projector_key }}
           RESCHEDULE_WORKER_KEY: ${{ steps.reschedule_package.outputs.reschedule_worker_key }}
-          M6_PROCESSOR_KEY: ${{ steps.m6_processor_package.outputs.m6_processor_key }}
+          APPOINTMENT_MAINTENANCE_KEY: ${{ steps.appointment_maintenance_package.outputs.appointment_maintenance_key }}
+          APPOINTMENT_NOTIFICATIONS_KEY: ${{ steps.appointment_notifications_package.outputs.appointment_notifications_key }}
           NOTIFICATION_DISPATCH_TABLE: ${{ steps.data.outputs.notification_dispatch_table }}
+          SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}
         run: |
           set -euo pipefail
+
+          if [[ -z "$SES_FROM_EMAIL" ]]; then
+            echo "Repository variable SES_FROM_EMAIL is required (must be a verified SES identity)."
+            exit 1
+          fi
 
           aws cloudformation deploy \
             --template-file cloudformation/appointments.yaml \
@@ -1558,8 +1593,72 @@ jobs:
               OutboxPublisherCodeKey="$OUTBOX_PUBLISHER_KEY" \
               InventoryProjectorCodeKey="$INVENTORY_PROJECTOR_KEY" \
               RescheduleWorkerCodeKey="$RESCHEDULE_WORKER_KEY" \
-              M6ProcessorCodeKey="$M6_PROCESSOR_KEY" \
+              AppointmentMaintenanceCodeKey="$APPOINTMENT_MAINTENANCE_KEY" \
+              AppointmentNotificationsCodeKey="$APPOINTMENT_NOTIFICATIONS_KEY" \
               NotificationDispatchTableName="$NOTIFICATION_DISPATCH_TABLE" \
+              SesFromEmail="$SES_FROM_EMAIL" \
             --region "$REGION" \
             --capabilities CAPABILITY_NAMED_IAM \
             --no-fail-on-empty-changeset
+
+  contract-database:
+    name: Finalize database lifecycle migration
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [deploy-dashboard, deploy-doctor]
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read deployment configuration
+        id: config
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "region=$(jq -r '.AWSRegion' config.json)" >> "$GITHUB_OUTPUT"
+          echo "project_name=$(jq -r '.ProjectName' config.json)" >> "$GITHUB_OUTPUT"
+          echo "environment=$(jq -r '.Environment' config.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ steps.config.outputs.region }}
+
+      - name: Contract legacy appointment status after all consumers deploy
+        shell: bash
+        env:
+          REGION: ${{ steps.config.outputs.region }}
+          PROJECT_NAME: ${{ steps.config.outputs.project_name }}
+          ENVIRONMENT: ${{ steps.config.outputs.environment }}
+        run: |
+          set -euo pipefail
+          FUNCTION_NAME="${PROJECT_NAME}-${ENVIRONMENT}-schema-apply"
+          RESPONSE_FILE="$RUNNER_TEMP/schema-contract-response.json"
+          METADATA_FILE="$RUNNER_TEMP/schema-contract-metadata.json"
+
+          aws lambda invoke \
+            --function-name "$FUNCTION_NAME" \
+            --invocation-type RequestResponse \
+            --payload '{"phase":"contract"}' \
+            --cli-binary-format raw-in-base64-out \
+            --region "$REGION" \
+            "$RESPONSE_FILE" > "$METADATA_FILE"
+
+          if ! jq -e '.FunctionError == null' "$METADATA_FILE" >/dev/null; then
+            cat "$RESPONSE_FILE"
+            echo "Final database lifecycle migration failed."
+            exit 1
+          fi
+          if ! jq -e '.status == "SUCCESS" and .phase == "contract"' "$RESPONSE_FILE" >/dev/null; then
+            cat "$RESPONSE_FILE"
+            echo "Final database lifecycle migration returned an unexpected response."
+            exit 1
+          fi
+          cat "$RESPONSE_FILE"
+          echo "Legacy appointment status contraction completed."

@@ -383,7 +383,6 @@ CREATE TABLE IF NOT EXISTS appointments (
     consultation_fee_snapshot DECIMAL(10,2) NOT NULL,
     status ENUM(
         'CONFIRMED',
-        'CHECKED_IN',
         'COMPLETED',
         'CANCELLED_BY_PATIENT',
         'CANCELLED_BY_DOCTOR',
@@ -666,4 +665,24 @@ CREATE TABLE IF NOT EXISTS reschedule_operations (
         REFERENCES slots (slot_id)
         ON UPDATE CASCADE
         ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+
+-- 19. USER DASHBOARD NOTIFICATIONS
+-- One row per user/event dispatch; event delivery remains independent of booking transactions.
+CREATE TABLE IF NOT EXISTS user_notifications (
+    notification_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    dispatch_key VARCHAR(255) NOT NULL,
+    user_role ENUM('PATIENT','DOCTOR') NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    event_type VARCHAR(80) NOT NULL,
+    title VARCHAR(160) NOT NULL,
+    message VARCHAR(500) NOT NULL,
+    payload_json JSON NULL,
+    is_read TINYINT(1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    read_at DATETIME NULL,
+    PRIMARY KEY (notification_id),
+    UNIQUE KEY uq_user_notifications_dispatch (dispatch_key),
+    KEY idx_user_notifications_inbox (user_role,user_id,is_read,created_at)
 ) ENGINE=InnoDB;

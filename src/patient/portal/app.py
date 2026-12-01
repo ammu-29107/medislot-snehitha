@@ -214,7 +214,7 @@ def _deactivate_profile(event):
                         INNER JOIN slots sl
                             ON sl.slot_id = a.slot_id
                         WHERE a.patient_id=%s
-                          AND a.status IN ('CONFIRMED', 'CHECKED_IN')
+                          AND a.status IN ('CONFIRMED')
                           AND sl.end_at > %s
                         LIMIT 1
                         FOR UPDATE
@@ -544,8 +544,8 @@ def _doctor_slots(event):
         JOIN consultation_types ct ON ct.consultation_type_id=sl.consultation_type_id
         JOIN consultation_type_catalogue cat ON cat.catalogue_id=ct.catalogue_id
         WHERE sl.doctor_id=%s AND d.status='ACTIVE'
-          AND sl.status='OPEN' AND sl.start_at >= %s AND sl.start_at < %s
-          AND sl.booked_count < sl.capacity AND ct.status='ACTIVE'
+            AND sl.status='OPEN' AND sl.start_at >= %s AND sl.start_at < %s
+            AND ct.status='ACTIVE'
     """
     args = [doctor_id, start, end]
     if consultation_type_id:

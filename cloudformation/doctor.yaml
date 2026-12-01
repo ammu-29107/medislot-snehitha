@@ -403,7 +403,6 @@ Resources:
           DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
           LOG_LEVEL: INFO
           SLOT_INVENTORY_TABLE: !Sub '${ProjectName}-${Environment}-slot-inventory'
-          NO_SHOW_GRACE_MINUTES: '15'
 
   SlotMaterialiserFunction:
     Type: AWS::Lambda::Function

@@ -312,7 +312,7 @@ def create_appointment(cursor, patient_id, slot_id):
         SELECT COUNT(*) AS duplicate_count
         FROM appointments
         WHERE patient_id=%s AND slot_id=%s
-          AND status IN ('CONFIRMED','CHECKED_IN')
+          AND status IN ('CONFIRMED')
         """,
         (patient_id, slot_id),
     )
@@ -326,7 +326,7 @@ def create_appointment(cursor, patient_id, slot_id):
         INNER JOIN slots s ON s.slot_id = a.slot_id
         WHERE a.patient_id = %s
           AND s.doctor_id = %s
-          AND a.status IN ('CONFIRMED', 'CHECKED_IN')
+          AND a.status IN ('CONFIRMED')
           AND s.start_at > %s
         """,
         (patient_id, slot["doctor_id"], now),
@@ -406,7 +406,7 @@ def list_appointments(cursor, role, user_id, appointment_id=None):
     sql = f"""
         SELECT
             a.appointment_id, a.booking_reference, a.status,
-            a.booked_at, a.checked_in_at, a.completed_at,
+            a.booked_at, a.completed_at,
             a.cancelled_at, a.cancellation_reason,
             a.slot_id, s.doctor_id, s.start_at, s.end_at,
             s.status AS slot_status, s.consultation_type_id,
@@ -453,10 +453,13 @@ def list_appointments(cursor, role, user_id, appointment_id=None):
     if role == "DOCTOR":
         current_time = now_ist()
         for row in rows:
-            row["can_check_in"] = (
+            row["can_complete"] = (
                 row["status"] == "CONFIRMED"
-                and row["start_at"] - timedelta(hours=2) <= current_time
-                < row["end_at"] + timedelta(minutes=15)
+                and row["start_at"] <= current_time
+            )
+            row["can_mark_no_show"] = (
+                row["status"] == "CONFIRMED"
+                and row["end_at"] <= current_time
             )
             row["patient"] = {
                 "full_name": row.pop("patient_full_name", None),
@@ -594,12 +597,13 @@ def cancel_appointment(cursor, appointment_id, actor_id, actor_role, reason):
     }, int(row["slot_id"])
 
 
-def mark_appointment_checked_in(cursor, appointment_id, doctor_id):
+def complete_appointment(cursor, appointment_id, doctor_id):
+    """Doctor records the attended consultation using the frozen COMPLETED state."""
     now = now_ist()
     cursor.execute(
         """
         SELECT a.appointment_id, a.patient_id, a.status,
-               s.slot_id, s.start_at, s.end_at, s.status AS slot_status
+               s.slot_id, s.start_at, s.end_at
         FROM appointments a
         INNER JOIN slots s ON s.slot_id = a.slot_id
         WHERE a.appointment_id = %s AND s.doctor_id = %s
@@ -611,18 +615,14 @@ def mark_appointment_checked_in(cursor, appointment_id, doctor_id):
     if not row:
         raise ApiError(404, "Appointment not found")
     if row["status"] != "CONFIRMED":
-        raise ApiError(409, "Only confirmed appointments can be checked in")
-    if row["slot_status"] in ("CANCELLED", "BLOCKED"):
-        raise ApiError(409, "This appointment's slot is not active")
-    if now < row["start_at"] - timedelta(hours=2):
-        raise ApiError(409, "Check-in opens two hours before the appointment")
-    if now >= row["end_at"] + timedelta(minutes=15):
-        raise ApiError(409, "The check-in window has ended")
+        raise ApiError(409, "Only confirmed appointments can be completed")
+    if now < row["start_at"]:
+        raise ApiError(409, "The appointment has not started yet")
 
     cursor.execute(
         """
         UPDATE appointments
-        SET status = 'CHECKED_IN', checked_in_at = %s
+        SET status = 'COMPLETED', completed_at = %s
         WHERE appointment_id = %s AND status = 'CONFIRMED'
         """,
         (now, appointment_id),
@@ -636,60 +636,7 @@ def mark_appointment_checked_in(cursor, appointment_id, doctor_id):
             appointment_id, previous_status, new_status,
             changed_by_role, changed_by_id, reason
         )
-        VALUES (%s, 'CONFIRMED', 'CHECKED_IN', 'DOCTOR', %s, 'Patient arrived')
-        """,
-        (appointment_id, doctor_id),
-    )
-    outbox(
-        cursor, "APPOINTMENT", appointment_id, "APPOINTMENT_CHECKED_IN",
-        {
-            "appointment_id": int(appointment_id),
-            "patient_id": int(row["patient_id"]),
-            "doctor_id": int(doctor_id),
-            "slot_id": int(row["slot_id"]),
-            "status": "CHECKED_IN",
-            "checked_in_at": now.isoformat(),
-        },
-    )
-    return {"appointment_id": int(appointment_id), "status": "CHECKED_IN"}
-
-
-def complete_appointment(cursor, appointment_id, doctor_id):
-    now = now_ist()
-    cursor.execute(
-        """
-        SELECT a.appointment_id, a.patient_id, a.status, s.slot_id
-        FROM appointments a
-        INNER JOIN slots s ON s.slot_id = a.slot_id
-        WHERE a.appointment_id = %s AND s.doctor_id = %s
-        FOR UPDATE
-        """,
-        (appointment_id, doctor_id),
-    )
-    row = cursor.fetchone()
-    if not row:
-        raise ApiError(404, "Appointment not found")
-    if row["status"] != "CHECKED_IN":
-        raise ApiError(409, "Only checked-in appointments can be completed")
-
-    cursor.execute(
-        """
-        UPDATE appointments
-        SET status = 'COMPLETED', completed_at = %s
-        WHERE appointment_id = %s AND status = 'CHECKED_IN'
-        """,
-        (now, appointment_id),
-    )
-    if cursor.rowcount != 1:
-        raise ApiError(409, "Appointment status changed; refresh and try again")
-
-    cursor.execute(
-        """
-        INSERT INTO appointment_status_history (
-            appointment_id, previous_status, new_status,
-            changed_by_role, changed_by_id, reason
-        )
-        VALUES (%s, 'CHECKED_IN', 'COMPLETED', 'DOCTOR', %s, 'Consultation completed')
+        VALUES (%s, 'CONFIRMED', 'COMPLETED', 'DOCTOR', %s, 'Patient attended; consultation completed')
         """,
         (appointment_id, doctor_id),
     )
@@ -705,6 +652,64 @@ def complete_appointment(cursor, appointment_id, doctor_id):
         },
     )
     return {"appointment_id": int(appointment_id), "status": "COMPLETED"}
+
+
+def mark_appointment_no_show(cursor, appointment_id, doctor_id):
+    """Doctor confirms non-attendance after the appointment's scheduled end."""
+    now = now_ist()
+    cursor.execute(
+        """
+        SELECT a.appointment_id, a.patient_id, a.status,
+               s.slot_id, s.end_at
+        FROM appointments a
+        INNER JOIN slots s ON s.slot_id = a.slot_id
+        WHERE a.appointment_id = %s AND s.doctor_id = %s
+        FOR UPDATE
+        """,
+        (appointment_id, doctor_id),
+    )
+    row = cursor.fetchone()
+    if not row:
+        raise ApiError(404, "Appointment not found")
+    if row["status"] != "CONFIRMED":
+        raise ApiError(409, "Only confirmed appointments can be marked as no-show")
+    if now < row["end_at"]:
+        raise ApiError(409, "No-show can only be recorded after the appointment ends")
+
+    cursor.execute(
+        """
+        UPDATE appointments
+        SET status = 'NO_SHOW'
+        WHERE appointment_id = %s AND status = 'CONFIRMED'
+        """,
+        (appointment_id,),
+    )
+    if cursor.rowcount != 1:
+        raise ApiError(409, "Appointment status changed; refresh and try again")
+
+    cursor.execute(
+        """
+        INSERT INTO appointment_status_history (
+            appointment_id, previous_status, new_status,
+            changed_by_role, changed_by_id, reason
+        )
+        VALUES (%s, 'CONFIRMED', 'NO_SHOW', 'DOCTOR', %s, 'Doctor confirmed patient did not attend')
+        """,
+        (appointment_id, doctor_id),
+    )
+    outbox(
+        cursor, "APPOINTMENT", appointment_id, "AppointmentNoShow",
+        {
+            "appointment_id": int(appointment_id),
+            "patient_id": int(row["patient_id"]),
+            "doctor_id": int(doctor_id),
+            "slot_id": int(row["slot_id"]),
+            "status": "NO_SHOW",
+            "refund_percentage": "0",
+            "marked_by": "DOCTOR",
+        },
+    )
+    return {"appointment_id": int(appointment_id), "status": "NO_SHOW"}
 
 
 def cancel_doctor_slot(
@@ -731,18 +736,6 @@ def cancel_doctor_slot(
         raise ApiError(409, "A slot that has already started cannot be cancelled or blocked")
     if int(slot["active_hold_count"]) > 0:
         raise ApiError(409, "This slot has active booking holds that must expire first")
-
-    cursor.execute(
-        """
-        SELECT appointment_id
-        FROM appointments
-        WHERE slot_id = %s AND status = 'CHECKED_IN'
-        FOR UPDATE
-        """,
-        (slot_id,),
-    )
-    if cursor.fetchone():
-        raise ApiError(409, "A patient has already arrived for this slot; complete the consultation first")
 
     cursor.execute(
         """
@@ -933,7 +926,7 @@ def preview_blackout(cursor, doctor_id, data):
         FROM slots s
         LEFT JOIN appointments a
           ON a.slot_id = s.slot_id
-         AND a.status IN ('CONFIRMED', 'CHECKED_IN')
+         AND a.status IN ('CONFIRMED')
         LEFT JOIN patients p ON p.patient_id = a.patient_id
         WHERE s.doctor_id = %s
           AND s.start_at < %s AND s.end_at > %s
@@ -946,7 +939,6 @@ def preview_blackout(cursor, doctor_id, data):
     rows = cursor.fetchall()
     slots = {}
     refund_total = Decimal("0.00")
-    checked_in_count = 0
     started_slot_ids = set()
     current_time = now_ist()
     for row in rows:
@@ -975,9 +967,7 @@ def preview_blackout(cursor, doctor_id, data):
                 ) if row["appointment_status"] == "CONFIRMED" else "0.00",
             }
             slots[slot_id]["appointments"].append(appointment)
-            if row["appointment_status"] == "CHECKED_IN":
-                checked_in_count += 1
-            else:
+            if row["appointment_status"] == "CONFIRMED":
                 refund_total += Decimal(str(row["consultation_fee"] or 0))
 
     return {
@@ -990,7 +980,6 @@ def preview_blackout(cursor, doctor_id, data):
             1 for slot in slots.values() for appointment in slot["appointments"]
             if appointment["status"] == "CONFIRMED"
         ),
-        "checked_in_appointments": checked_in_count,
         "started_slots": len(started_slot_ids),
         "active_holds": sum(slot["active_hold_count"] for slot in slots.values()),
         "refund_total_estimate": str(
@@ -1469,11 +1458,11 @@ def respond_to_waitlist_offer(cursor, patient_id, offer_id, accept):
     cursor.execute("""SELECT COUNT(*) AS total FROM appointments a
                       INNER JOIN slots s ON s.slot_id=a.slot_id
                       WHERE a.patient_id=%s AND s.doctor_id=%s
-                        AND a.status IN ('CONFIRMED','CHECKED_IN')
+                        AND a.status IN ('CONFIRMED')
                         AND s.start_at>%s""", (patient_id, offer["doctor_id"], now))
     if int(cursor.fetchone()["total"]) >= 3:
         raise ApiError(409, "A patient may have at most 3 upcoming appointments with the same doctor")
-    cursor.execute("SELECT COUNT(*) AS total FROM appointments WHERE patient_id=%s AND slot_id=%s AND status IN ('CONFIRMED','CHECKED_IN')", (patient_id, offer["slot_id"]))
+    cursor.execute("SELECT COUNT(*) AS total FROM appointments WHERE patient_id=%s AND slot_id=%s AND status IN ('CONFIRMED')", (patient_id, offer["slot_id"]))
     if int(cursor.fetchone()["total"]):
         raise ApiError(409, "You already have an appointment for this slot")
     cursor.execute("UPDATE slots SET active_hold_count=active_hold_count-1, booked_count=booked_count+1 WHERE slot_id=%s AND active_hold_count>0 AND booked_count+active_hold_count<=capacity", (offer["slot_id"],))
@@ -1571,18 +1560,6 @@ def handler(event, context):
             connection.commit()
             return response(200, {"appointment": rows[0]})
 
-        if method == "POST" and path.startswith("/appointments/") and path.endswith("/check-in"):
-            if role != "DOCTOR":
-                raise ApiError(403, "Doctor role required")
-            appointment_id = parse_id(path.split("/")[-2], "appointmentId")
-            connection = get_connection()
-            with connection.cursor() as cursor:
-                result = mark_appointment_checked_in(
-                    cursor, appointment_id, int(user_id)
-                )
-            connection.commit()
-            return response(200, result)
-
         if method == "POST" and path.startswith("/appointments/") and path.endswith("/complete"):
             if role != "DOCTOR":
                 raise ApiError(403, "Doctor role required")
@@ -1590,6 +1567,18 @@ def handler(event, context):
             connection = get_connection()
             with connection.cursor() as cursor:
                 result = complete_appointment(
+                    cursor, appointment_id, int(user_id)
+                )
+            connection.commit()
+            return response(200, result)
+
+        if method == "POST" and path.startswith("/appointments/") and path.endswith("/no-show"):
+            if role != "DOCTOR":
+                raise ApiError(403, "Doctor role required")
+            appointment_id = parse_id(path.split("/")[-2], "appointmentId")
+            connection = get_connection()
+            with connection.cursor() as cursor:
+                result = mark_appointment_no_show(
                     cursor, appointment_id, int(user_id)
                 )
             connection.commit()
@@ -1778,6 +1767,52 @@ def handler(event, context):
                 result = respond_to_waitlist_offer(cursor, int(user_id), offer_id, False)
             connection.commit()
             return response(200, result)
+
+
+        if method == "GET" and path == "/notifications":
+            connection = get_connection()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT notification_id,event_type,title,message,is_read,created_at,payload_json
+                       FROM user_notifications
+                       WHERE user_role=%s AND user_id=%s
+                       ORDER BY created_at DESC LIMIT 100""",
+                    (role, int(user_id)),
+                )
+                rows = cursor.fetchall()
+            connection.commit()
+            for row in rows:
+                if row.get("payload_json") and isinstance(row["payload_json"], str):
+                    try: row["payload"] = json.loads(row["payload_json"])
+                    except json.JSONDecodeError: row["payload"] = {}
+                row.pop("payload_json", None)
+            return response(200, {"notifications": rows})
+
+        if method == "POST" and path == "/notifications/read-all":
+            connection = get_connection()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """UPDATE user_notifications SET is_read=1,read_at=NOW()
+                       WHERE user_role=%s AND user_id=%s AND is_read=0""",
+                    (role, int(user_id)),
+                )
+                updated = cursor.rowcount
+            connection.commit()
+            return response(200, {"updated": updated})
+
+        if method == "POST" and path.startswith("/notifications/") and path.endswith("/read"):
+            notification_id = parse_id(path.split("/")[-2], "notificationId")
+            connection = get_connection()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """UPDATE user_notifications SET is_read=1,read_at=NOW()
+                       WHERE notification_id=%s AND user_role=%s AND user_id=%s""",
+                    (notification_id, role, int(user_id)),
+                )
+                if cursor.rowcount != 1:
+                    raise ApiError(404, "Notification was not found")
+            connection.commit()
+            return response(200, {"notification_id": notification_id, "is_read": True})
 
         raise ApiError(404, "Route not found")
 

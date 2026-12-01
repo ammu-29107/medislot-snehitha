@@ -140,18 +140,18 @@ def test_patient_appointment_list_shows_refund_estimate_without_booking_referenc
     assert b"MS-INTERNAL-ONLY" not in response.data
 
 
-def test_doctor_check_in_route_calls_appointment_api(monkeypatch):
+def test_doctor_no_show_route_calls_appointment_api(monkeypatch):
     calls = []
     monkeypatch.setattr(
         dashboard_module, "call_doctor_api",
         lambda method, path, **kwargs: (calls.append((method, path, kwargs)) or ({}, 200)),
     )
     response = _client("DOCTOR").post(
-        "/doctor/appointments/42/check-in",
+        "/doctor/appointments/42/no-show",
         data={"csrf_token": "csrf-test-token", "schedule_date": "2026-11-25", "calendar_view": "day"},
     )
     assert response.status_code == 302
-    assert calls[0][0:2] == ("POST", "/appointments/42/check-in")
+    assert calls[0][0:2] == ("POST", "/appointments/42/no-show")
 
 
 def test_doctor_complete_route_calls_appointment_api(monkeypatch):
