@@ -55,7 +55,7 @@ Resources:
       PubliclyAccessible: false
       MultiAZ: false
       # Seven-day point-in-time recovery window for the development database.
-      BackupRetentionPeriod: 7
+      BackupRetentionPeriod: 1
       # Prevent accidental database deletion; disable explicitly before intentional teardown.
       DeletionProtection: true
       Tags:
