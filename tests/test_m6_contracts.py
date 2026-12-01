@@ -204,3 +204,19 @@ def test_ses_sender_identity_is_managed_by_cloudformation():
     assert "EmailIdentity: !Ref SesFromEmail" in template
     assert "SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}" in workflow
     assert "CloudFormation will create the SES identity" in workflow
+
+
+def test_waitlist_rejects_booked_patients_and_duplicate_active_entries():
+    api = read("src/appointments/api/app.py")
+    assert "already booked this slot and cannot join its waitlist" in api
+    assert "already joined the waitlist for this slot" in api
+    assert "INNER JOIN consultation_type_catalogue ctc" in api
+    assert "ctc.type_name AS consultation_type" in api
+    assert "NOT EXISTS (" in api
+    assert "a.patient_id=w.patient_id AND a.slot_id=w.slot_id" in api
+
+
+def test_waitlist_promotion_skips_patients_who_already_booked_slot():
+    maintenance = read("src/appointments/appointment_maintenance/app.py")
+    assert "SELECT appointment_id FROM appointments" in maintenance
+    assert "SET status='CANCELLED', cancelled_at=%s" in maintenance

@@ -301,7 +301,17 @@
                                                         {% endif %}
                                                     </span>
 
-                                                    {% if slot.remaining_seats|int > 0 %}
+                                                    {% if slot.patient_has_booked %}
+                                                        <div class="slot-full-notice">
+                                                            <strong>Booked by you</strong>
+                                                            <p>You already have a confirmed appointment for this slot. Joining its waitlist is unavailable.</p>
+                                                        </div>
+                                                    {% elif slot.patient_waitlist_status %}
+                                                        <div class="slot-full-notice">
+                                                            <strong>Already joined</strong>
+                                                            <p>You are already on this slot's waitlist ({{ slot.patient_waitlist_status|replace('_',' ')|title }}). You cannot join again.</p>
+                                                        </div>
+                                                    {% elif slot.remaining_seats|int > 0 %}
                                                         <form method="POST" action="{{ url_for('book_appointment') }}" class="slot-booking-form">
                                                             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                                             <input type="hidden" name="slot_id" value="{{ slot.slot_id }}">

@@ -1347,14 +1347,39 @@ def join_waitlist(cursor, patient_id, slot_id):
     slot = cursor.fetchone()
     if not slot:
         raise ApiError(404, "Slot not found")
+    # A patient who already owns this slot must never enter its waitlist.
+    # The slot row is locked above, matching the booking path's lock, so a
+    # concurrent booking and waitlist join cannot pass this check together.
+    cursor.execute(
+        """
+        SELECT appointment_id
+        FROM appointments
+        WHERE patient_id=%s AND slot_id=%s AND status='CONFIRMED'
+        LIMIT 1
+        FOR UPDATE
+        """,
+        (patient_id, slot_id),
+    )
+    if cursor.fetchone():
+        raise ApiError(409, "You have already booked this slot and cannot join its waitlist")
+
     if slot["status"] != "OPEN" or slot["start_at"] <= now:
         raise ApiError(409, "This slot is not accepting waitlist entries")
     if int(slot["booked_count"]) + int(slot["active_hold_count"]) < int(slot["capacity"]):
         raise ApiError(409, "This slot currently has bookable capacity")
-    cursor.execute("SELECT waitlist_entry_id, status FROM waitlist_entries WHERE slot_id=%s AND patient_id=%s AND status IN ('WAITING','OFFERED') FOR UPDATE", (slot_id, patient_id))
+    cursor.execute(
+        """
+        SELECT waitlist_entry_id, status
+        FROM waitlist_entries
+        WHERE slot_id=%s AND patient_id=%s
+          AND status IN ('WAITING','OFFERED')
+        LIMIT 1 FOR UPDATE
+        """,
+        (slot_id, patient_id),
+    )
     existing = cursor.fetchone()
     if existing:
-        return {"waitlist_entry_id": int(existing["waitlist_entry_id"]), "status": existing["status"], "existing": True}
+        raise ApiError(409, "You have already joined the waitlist for this slot")
     cursor.execute("SELECT COUNT(*) AS total FROM waitlist_entries WHERE patient_id=%s AND status IN ('WAITING','OFFERED')", (patient_id,))
     max_waitlists = get_ssm_int("waitlist/max_active_per_patient", 5)
     if int(cursor.fetchone()["total"]) >= max_waitlists:
@@ -1399,18 +1424,29 @@ def list_patient_waitlists(cursor, patient_id):
                CASE WHEN w.status='WAITING' THEN (
                    SELECT COUNT(*) + 1 FROM waitlist_entries q
                    WHERE q.slot_id=w.slot_id AND q.status='WAITING'
+                     AND NOT EXISTS (
+                         SELECT 1 FROM appointments qa
+                         WHERE qa.patient_id=q.patient_id AND qa.slot_id=q.slot_id
+                           AND qa.status='CONFIRMED'
+                     )
                      AND (q.joined_at<w.joined_at OR
                           (q.joined_at=w.joined_at AND q.waitlist_entry_id<w.waitlist_entry_id))
                ) ELSE NULL END AS queue_position,
                s.start_at, s.end_at, d.full_name AS doctor_name,
-               ct.type_name AS consultation_type,
+               ctc.type_name AS consultation_type,
                o.offer_id, o.expires_at, o.status AS offer_status
         FROM waitlist_entries w
         INNER JOIN slots s ON s.slot_id=w.slot_id
         INNER JOIN doctors d ON d.doctor_id=s.doctor_id
         INNER JOIN consultation_types ct ON ct.consultation_type_id=s.consultation_type_id
+        INNER JOIN consultation_type_catalogue ctc ON ctc.catalogue_id=ct.catalogue_id
         LEFT JOIN waitlist_offers o ON o.waitlist_entry_id=w.waitlist_entry_id AND o.status='PENDING'
         WHERE w.patient_id=%s AND w.status IN ('WAITING','OFFERED')
+          AND NOT EXISTS (
+              SELECT 1 FROM appointments a
+              WHERE a.patient_id=w.patient_id AND a.slot_id=w.slot_id
+                AND a.status='CONFIRMED'
+          )
         ORDER BY w.joined_at
     """, (patient_id,))
     return cursor.fetchall()

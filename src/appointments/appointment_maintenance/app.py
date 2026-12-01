@@ -93,13 +93,31 @@ def promote_next(slot_id):
             if cur.fetchone():
                 connection.commit()
                 return {"status": "SKIPPED", "reason": "live offer already exists"}
-            cur.execute("""SELECT waitlist_entry_id,patient_id FROM waitlist_entries
-                           WHERE slot_id=%s AND status='WAITING'
-                           ORDER BY joined_at,waitlist_entry_id LIMIT 1 FOR UPDATE""", (slot_id,))
-            entry = cur.fetchone()
-            if not entry:
-                connection.commit()
-                return {"status": "EMPTY"}
+            # Discard legacy/conflicting entries where the patient has since
+            # booked this exact slot. Keep selecting in FIFO order until the
+            # oldest eligible waiter is found.
+            while True:
+                cur.execute("""SELECT waitlist_entry_id,patient_id FROM waitlist_entries
+                               WHERE slot_id=%s AND status='WAITING'
+                               ORDER BY joined_at,waitlist_entry_id LIMIT 1 FOR UPDATE""", (slot_id,))
+                entry = cur.fetchone()
+                if not entry:
+                    connection.commit()
+                    return {"status": "EMPTY"}
+                cur.execute(
+                    """SELECT appointment_id FROM appointments
+                       WHERE patient_id=%s AND slot_id=%s AND status='CONFIRMED'
+                       LIMIT 1 FOR UPDATE""",
+                    (entry["patient_id"], slot_id),
+                )
+                if not cur.fetchone():
+                    break
+                cur.execute(
+                    """UPDATE waitlist_entries
+                       SET status='CANCELLED', cancelled_at=%s
+                       WHERE waitlist_entry_id=%s AND status='WAITING'""",
+                    (now_ist(), entry["waitlist_entry_id"]),
+                )
             cur.execute("UPDATE slots SET active_hold_count=active_hold_count+1 WHERE slot_id=%s AND booked_count+active_hold_count<capacity", (slot_id,))
             if cur.rowcount != 1:
                 raise RuntimeError("Slot capacity changed while promoting waitlist")

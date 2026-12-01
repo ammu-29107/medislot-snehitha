@@ -908,7 +908,31 @@ def doctor_detail(doctor_id):
     )
 
     slots = slots_data.get("slots", []) if slots_status == 200 else []
+
+    # Enrich the slot cards with this patient's own booking/waitlist state.
+    # These are patient-scoped APIs, so no other patient's data is exposed.
+    appointments_data, appointments_status = call_doctor_api(
+        "GET", "/patients/me/appointments"
+    )
+    confirmed_slot_ids = {
+        int(item["slot_id"])
+        for item in appointments_data.get("appointments", [])
+        if item.get("status") == "CONFIRMED" and item.get("slot_id") is not None
+    } if appointments_status == 200 else set()
+
+    waitlists_data, waitlists_status = call_doctor_api(
+        "GET", "/patients/me/waitlists"
+    )
+    active_waitlist_by_slot = {
+        int(item["slot_id"]): item.get("status", "WAITING")
+        for item in waitlists_data.get("waitlists", [])
+        if item.get("slot_id") is not None
+    } if waitlists_status == 200 else {}
+
     for slot in slots:
+        slot_id = int(slot["slot_id"])
+        slot["patient_has_booked"] = slot_id in confirmed_slot_ids
+        slot["patient_waitlist_status"] = active_waitlist_by_slot.get(slot_id)
         slot["booking_key"] = secrets.token_urlsafe(24)
 
     if slots_status != 200:
