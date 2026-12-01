@@ -1,1 +1,2 @@
-boto3==1.35.99\nPyMySQL==1.1.1\n
+boto3==1.35.99
+PyMySQL==1.1.1
