@@ -31,6 +31,17 @@ These are business-capability boundaries. Milestone numbers are not used as runt
 
 See [`docs/PROJECT-REVIEW-NEXT-STEPS.md`](docs/PROJECT-REVIEW-NEXT-STEPS.md) for the current architecture review, completed refactor summary, validation status and prioritized follow-up work.
 
+
+## SES sender identity and transactional notifications
+
+- Set the GitHub repository variable `SES_FROM_EMAIL` to the intended sender address (currently `medislot.notifications@gmail.com`).
+- The appointments CloudFormation stack creates an `AWS::SES::EmailIdentity` for that address in the stack region (`us-east-1` in this deployment).
+- After the stack creates the identity, open the SES verification email delivered to that mailbox and click the verification link. CloudFormation cannot complete that mailbox-owner action.
+- The GitHub OIDC deployment role must be allowed to manage SES email identities (at minimum the SES identity create/read/delete operations required by CloudFormation) in the deployment region.
+- If the exact email identity already exists outside CloudFormation in the same AWS account and region, import it into the stack or resolve that ownership before deploying; do not attempt to create a duplicate resource.
+- Important deliverability note: a `@gmail.com` address is not a domain you control. SES may allow email-address identity verification, but using a Gmail-owned From domain with a third-party sending service can fail DMARC alignment or be filtered. A sender on a domain you own, with SES DKIM configured, is the recommended production setup.
+- Waitlist join confirmation is emitted through the transactional outbox only when a new waitlist entry is created; repeated join requests for an existing entry do not send duplicate confirmation emails.
+
 ## Local validation
 
 Use Python 3.12 and install each component's `requirements.txt` before running:

@@ -1566,7 +1566,7 @@ jobs:
           set -euo pipefail
 
           if [[ -z "$SES_FROM_EMAIL" ]]; then
-            echo "Repository variable SES_FROM_EMAIL is required (must be a verified SES identity)."
+            echo "Repository variable SES_FROM_EMAIL is required (CloudFormation will create the SES identity)."
             exit 1
           fi
 

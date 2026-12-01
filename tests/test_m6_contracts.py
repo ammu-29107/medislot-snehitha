@@ -184,3 +184,23 @@ def test_ses_dispatch_handles_missing_email_and_stable_event_identity():
     assert "str(uuid.uuid4())" not in notifications
     assert "SES delivers notifications" not in notifications
     assert "sns.publish" not in notifications
+
+
+def test_waitlist_join_creates_patient_confirmation_outbox_event():
+    api = read("src/appointments/api/app.py")
+    notifications = read("src/appointments/appointment_notifications/app.py")
+    template = read("cloudformation/appointments.yaml")
+    assert '"WaitlistJoined"' in api
+    assert '"waitlist_entry_id": waitlist_entry_id' in api
+    assert '"WaitlistJoined"' in notifications
+    assert "Waitlist registration confirmed" in notifications
+    assert "WaitlistJoined" in template
+
+
+def test_ses_sender_identity_is_managed_by_cloudformation():
+    template = read("cloudformation/appointments.yaml")
+    workflow = read(".github/workflows/deploy.yaml")
+    assert "Type: AWS::SES::EmailIdentity" in template
+    assert "EmailIdentity: !Ref SesFromEmail" in template
+    assert "SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}" in workflow
+    assert "CloudFormation will create the SES identity" in workflow

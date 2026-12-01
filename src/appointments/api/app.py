@@ -1360,7 +1360,17 @@ def join_waitlist(cursor, patient_id, slot_id):
     if int(cursor.fetchone()["total"]) >= max_waitlists:
         raise ApiError(409, f"A patient may have at most {max_waitlists} active waitlist entries")
     cursor.execute("INSERT INTO waitlist_entries (slot_id, patient_id, status) VALUES (%s,%s,'WAITING')", (slot_id, patient_id))
-    return {"waitlist_entry_id": int(cursor.lastrowid), "slot_id": slot_id, "status": "WAITING", "existing": False}
+    waitlist_entry_id = int(cursor.lastrowid)
+    # Publish confirmation only for a newly created entry. Existing entries do not
+    # generate another email, and the outbox insert shares the DB transaction.
+    outbox(
+        cursor,
+        "WAITLIST",
+        waitlist_entry_id,
+        "WaitlistJoined",
+        {"waitlist_entry_id": waitlist_entry_id, "slot_id": int(slot_id), "patient_id": int(patient_id)},
+    )
+    return {"waitlist_entry_id": waitlist_entry_id, "slot_id": slot_id, "status": "WAITING", "existing": False}
 
 
 def leave_waitlist(cursor, patient_id, slot_id):

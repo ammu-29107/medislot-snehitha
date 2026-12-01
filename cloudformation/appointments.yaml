@@ -58,9 +58,16 @@ Parameters:
 
   SesFromEmail:
     Type: String
-    Description: Verified SES sender email address for MediSlot transactional notifications
+    Description: SES sender email address; CloudFormation creates the identity and SES emails a verification link
 
 Resources:
+
+  # SES sends a verification email to this address when the identity is created.
+  # The mailbox owner must click the verification link before SES can send from it.
+  SesSenderIdentity:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: !Ref SesFromEmail
 
   # --------------------------------------------------
   # APPOINTMENT LAMBDA EXECUTION ROLE
@@ -633,6 +640,7 @@ Resources:
           - AppointmentBooked
           - AppointmentRescheduled
           - APPOINTMENT_CANCELLED
+          - WaitlistJoined
           - WaitlistHoldOfferIssued
           - WaitlistHoldOfferExpired
           - AppointmentReminderDue

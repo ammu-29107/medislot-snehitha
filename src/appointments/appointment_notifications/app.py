@@ -83,6 +83,9 @@ def notification_copy(event_type, payload, role):
     elif event_type == "AppointmentReminderDue":
         title = "Appointment reminder"
         message = "You have an upcoming appointment." if role == "PATIENT" else "You have an upcoming patient appointment."
+    elif event_type == "WaitlistJoined":
+        title = "Waitlist registration confirmed"
+        message = "You have successfully joined the waitlist for this appointment slot. We will notify you if a slot becomes available."
     elif event_type == "WaitlistHoldOfferIssued":
         title = "Appointment slot available"
         message = "A slot is available. Accept the offer before it expires."
@@ -315,7 +318,7 @@ def process_notification(detail):
         patient_id = None
     elif event_type not in ("AppointmentBooked", "APPOINTMENT_BOOKED", "APPOINTMENT_CONFIRMED",
                             "AppointmentRescheduled", "AppointmentCancelled", "APPOINTMENT_CANCELLED",
-                            "AppointmentReminderDue", "WaitlistHoldOfferIssued",
+                            "AppointmentReminderDue", "WaitlistJoined", "WaitlistHoldOfferIssued",
                             "WaitlistHoldOfferExpired", "Reminder24Hours", "Reminder2Hours"):
         return {"event_type": event_type, "dispatched": 0, "reason": "unsupported event"}
 
@@ -351,6 +354,18 @@ def process_notification(detail):
                 cur.execute("SELECT patient_id,full_name,email FROM patients WHERE patient_id=%s", (patient_id,))
                 r=cur.fetchone()
                 if r: patient={"id":r["patient_id"],"name":r["full_name"],"email":r["email"]}
+            if event_type == "WaitlistJoined" and payload.get("slot_id"):
+                cur.execute(
+                    """SELECT s.start_at,s.end_at,d.doctor_id,d.full_name AS doctor_name
+                       FROM slots s JOIN doctors d ON d.doctor_id=s.doctor_id
+                       WHERE s.slot_id=%s""",
+                    (payload["slot_id"],),
+                )
+                slot_row = cur.fetchone()
+                if slot_row:
+                    payload.setdefault("doctor_name", slot_row["doctor_name"])
+                    payload.setdefault("scheduled_start", slot_row["start_at"].strftime("%d %b %Y, %I:%M %p IST"))
+                    payload.setdefault("scheduled_end", slot_row["end_at"].strftime("%I:%M %p IST"))
             if not doctor and doctor_id:
                 cur.execute("SELECT doctor_id,full_name,email FROM doctors WHERE doctor_id=%s", (doctor_id,))
                 r=cur.fetchone()
@@ -359,7 +374,7 @@ def process_notification(detail):
         recipients = []
         if event_type == "AppointmentNoShow":
             if doctor: recipients.append(("DOCTOR", doctor))
-        elif event_type in ("WaitlistHoldOfferIssued", "WaitlistHoldOfferExpired"):
+        elif event_type in ("WaitlistJoined", "WaitlistHoldOfferIssued", "WaitlistHoldOfferExpired"):
             if patient: recipients.append(("PATIENT", patient))
         else:
             if patient: recipients.append(("PATIENT", patient))
