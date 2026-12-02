@@ -48,6 +48,15 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    // Dismissible waitlist offer popover. The offer remains actionable in
+    // the waitlist table; dismissing this notice never accepts or declines it.
+    document.querySelectorAll("[data-dismiss-waitlist-offer]").forEach((button) => {
+        button.addEventListener("click", () => {
+            const popover = button.closest("#waitlistOfferPopover");
+            if (popover) popover.remove();
+        });
+    });
+
     // Shared profile-photo preview modal.
     const modal = document.getElementById("imagePreviewModal");
     const modalImage = document.getElementById("imageModalPhoto");

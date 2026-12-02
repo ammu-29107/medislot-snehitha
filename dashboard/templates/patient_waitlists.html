@@ -7,9 +7,31 @@
   <main class="main-content">
     <header class="topbar"><button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button><div><span class="topbar-label">PATIENT PORTAL</span><h2>My Waitlists</h2></div></header>
     <section class="page-content patient-page-content">
-      <div class="welcome-section"><div><p class="eyebrow">WAITLIST MANAGEMENT</p><h1>My Waitlists</h1><p class="muted">Track your queue position and respond to temporary seat offers.</p></div></div>
+      <div class="welcome-section"><div><p class="eyebrow">WAITLIST MANAGEMENT</p><h1>My Waitlists</h1><p class="muted">Only upcoming, active waitlist entries are shown here. Past-slot entries are retained as expired history and are no longer actionable.</p></div></div>
       {% include "_flash_messages.html" %}
-      <section class="panel"><div class="panel-heading"><div><h3>Active waitlist entries</h3><p class="muted">Offers are held exclusively for 15 minutes unless the configured hold duration changes.</p></div><span class="count-chip">{{ waitlists|length }} active</span></div>
+      <section class="panel"><div class="panel-heading"><div><h3>Upcoming waitlist entries</h3><p class="muted">Offers are held exclusively for 15 minutes unless the configured hold duration changes.</p></div><span class="count-chip">{{ waitlists|length }} active</span></div>
+      {% set offered_waitlists = waitlists|selectattr('status', 'equalto', 'OFFERED')|list %}
+      {% if offered_waitlists %}
+      {% set featured_offer = offered_waitlists[0] %}
+      <aside class="waitlist-offer-popover" id="waitlistOfferPopover" role="dialog" aria-label="Waitlist seat offer">
+        <button class="waitlist-popover-close" type="button" data-dismiss-waitlist-offer aria-label="Dismiss offer notice">×</button>
+        <span class="eyebrow">TIME-LIMITED OFFER</span>
+        <h3>A seat is available for you</h3>
+        <p>Dr. {{ featured_offer.doctor_name }} · {{ featured_offer.consultation_type }}</p>
+        <p>{{ featured_offer.start_at|ist_datetime }}</p>
+        <p class="waitlist-offer-expiry">Offer expires: {{ featured_offer.expires_at|ist_datetime }}</p>
+        <div class="waitlist-popover-actions">
+          <form method="POST" action="{{ url_for('patient_respond_waitlist_offer', offer_id=featured_offer.offer_id, action='accept') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn-primary btn-small" type="submit">Accept offer</button>
+          </form>
+          <form method="POST" action="{{ url_for('patient_respond_waitlist_offer', offer_id=featured_offer.offer_id, action='decline') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn-secondary btn-small" type="submit">Decline</button>
+          </form>
+        </div>
+      </aside>
+      {% endif %}
       {% if waitlists %}<div class="table-wrap"><table class="data-table"><thead><tr><th>Doctor</th><th>Consultation</th><th>Date & time</th><th>Queue position</th><th>Status</th><th>Offer expires</th><th>Action</th></tr></thead><tbody>
       {% for item in waitlists %}<tr><td>Dr. {{ item.doctor_name }}</td><td>{{ item.consultation_type }}</td><td>{{ item.start_at|ist_datetime }}</td><td>{{ item.queue_position if item.queue_position else ('Offer issued' if item.status == 'OFFERED' else '—') }}</td><td>{{ item.status|replace('_',' ')|title }}</td><td>{{ item.expires_at|ist_datetime if item.expires_at else '—' }}</td><td>
       {% if item.status == 'OFFERED' and item.offer_id %}<form method="POST" action="{{ url_for('patient_respond_waitlist_offer', offer_id=item.offer_id, action='accept') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-primary btn-small" type="submit">Accept offer</button></form><form method="POST" action="{{ url_for('patient_respond_waitlist_offer', offer_id=item.offer_id, action='decline') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-secondary btn-small" type="submit">Decline</button></form>{% else %}<form method="POST" action="{{ url_for('patient_leave_waitlist', slot_id=item.slot_id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-danger btn-small" type="submit">Leave</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>

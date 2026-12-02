@@ -174,6 +174,100 @@ def expire_offers():
     return {"expired": len(expired_slots), "promotions": promotions}
 
 
+
+def expire_past_slot_waitlists(limit=200):
+    """Expire active waitlist entries once their slot starts or is no longer open.
+
+    Pending offers release their reserved seat in the same transaction. These
+    entries are not promoted again because their slot is already unavailable.
+    """
+    now = now_ist()
+    connection = db()
+    expired = 0
+    released_holds = 0
+    try:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT w.waitlist_entry_id, w.slot_id, w.status,
+                       o.offer_id, s.status AS slot_status, s.start_at
+                FROM waitlist_entries w
+                INNER JOIN slots s ON s.slot_id=w.slot_id
+                LEFT JOIN waitlist_offers o
+                  ON o.waitlist_entry_id=w.waitlist_entry_id
+                 AND o.status='PENDING'
+                WHERE w.status IN ('WAITING','OFFERED')
+                  AND (s.start_at<=%s OR s.status<>'OPEN')
+                ORDER BY s.start_at, w.waitlist_entry_id
+                LIMIT %s
+                FOR UPDATE SKIP LOCKED
+                """,
+                (now, int(limit)),
+            )
+            rows = cur.fetchall()
+            for row in rows:
+                if row.get("offer_id"):
+                    cur.execute(
+                        """
+                        UPDATE waitlist_offers
+                        SET status='EXPIRED', responded_at=%s
+                        WHERE offer_id=%s AND status='PENDING'
+                        """,
+                        (now, row["offer_id"]),
+                    )
+                    if cur.rowcount == 1:
+                        cur.execute(
+                            """
+                            UPDATE slots
+                            SET active_hold_count=active_hold_count-1
+                            WHERE slot_id=%s AND active_hold_count>0
+                            """,
+                            (row["slot_id"],),
+                        )
+                        if cur.rowcount != 1:
+                            raise RuntimeError(
+                                "Past-slot waitlist offer hold counter is inconsistent"
+                            )
+                        released_holds += 1
+                        enqueue_inventory(cur, int(row["slot_id"]))
+                        insert_outbox(
+                            cur,
+                            row["slot_id"],
+                            "WaitlistHoldOfferExpired",
+                            {
+                                "slot_id": int(row["slot_id"]),
+                                "offer_id": int(row["offer_id"]),
+                                "waitlist_entry_id": int(row["waitlist_entry_id"]),
+                                "reason": "SLOT_STARTED_OR_CLOSED",
+                            },
+                        )
+                cur.execute(
+                    """
+                    UPDATE waitlist_entries
+                    SET status='EXPIRED'
+                    WHERE waitlist_entry_id=%s
+                      AND status IN ('WAITING','OFFERED')
+                    """,
+                    (row["waitlist_entry_id"],),
+                )
+                expired += cur.rowcount
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+    if expired:
+        metric("PastSlotWaitlistEntriesExpired", expired)
+    if released_holds:
+        metric("PastSlotWaitlistHoldsReleased", released_holds)
+    return {
+        "expired": expired,
+        "released_holds": released_holds,
+    }
+
+
 def process_no_shows():
     # Frozen rule: a still-CONFIRMED appointment becomes NO_SHOW 30 minutes after slot end.
     cutoff = now_ist() - timedelta(minutes=30)
@@ -207,7 +301,12 @@ def handler(event, context):
     """Handle scheduled maintenance actions and SlotSeatFreed domain events."""
     action = event.get("action")
     if action == "expire_offers":
-        return expire_offers()
+        offer_result = expire_offers()
+        past_slot_result = expire_past_slot_waitlists()
+        return {
+            "offer_expiry": offer_result,
+            "past_slot_waitlist_expiry": past_slot_result,
+        }
     if action == "process_no_shows":
         return process_no_shows()
 

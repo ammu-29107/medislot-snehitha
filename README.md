@@ -29,7 +29,7 @@ These are business-capability boundaries. Milestone numbers are not used as runt
 - M5: appointment lifecycle, refunds, slot inventory projection and dashboards (merged baseline `93ac6cf`).
 - M6: reschedule saga, FIFO waitlist and exclusive holds, asynchronous notifications, reminders, no-show sweeper and required metrics/tests.
 
-See [`docs/PROJECT-REVIEW-NEXT-STEPS.md`](docs/PROJECT-REVIEW-NEXT-STEPS.md) for the current architecture review, completed refactor summary, validation status and prioritized follow-up work.
+See [`docs/dashboard/milestone-5-6-implementation-checklist.md`](docs/dashboard/milestone-5-6-implementation-checklist.md) for the M5/M6 implementation checklist, regression coverage and live AWS release-verification items.
 
 
 ## SES sender identity and transactional notifications

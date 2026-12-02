@@ -220,3 +220,73 @@ def test_waitlist_promotion_skips_patients_who_already_booked_slot():
     maintenance = read("src/appointments/appointment_maintenance/app.py")
     assert "SELECT appointment_id FROM appointments" in maintenance
     assert "SET status='CANCELLED', cancelled_at=%s" in maintenance
+
+
+def test_notification_dashboard_endpoints_are_exposed_through_authenticated_api_gateway_routes():
+    template = read("cloudformation/appointments.yaml")
+    api = read("src/appointments/api/app.py")
+    dashboard = read("dashboard/app.py")
+
+    for route in (
+        "GET /notifications",
+        "POST /notifications/read-all",
+        "POST /notifications/{notificationId}/read",
+    ):
+        assert route in template
+    assert "AuthorizationType: CUSTOM" in template
+    assert 'path == "/notifications"' in api
+    assert 'path == "/notifications/read-all"' in api
+    assert 'path.endswith("/read")' in api
+    assert '"/notifications"' in dashboard
+    assert '"/notifications/read-all"' in dashboard
+
+
+def test_past_slot_waitlists_are_expired_and_offered_holds_are_released():
+    maintenance = read("src/appointments/appointment_maintenance/app.py")
+    assert "def expire_past_slot_waitlists" in maintenance
+    assert "s.start_at<=%s OR s.status<>'OPEN'" in maintenance
+    assert "SET status='EXPIRED'" in maintenance
+    assert "SET active_hold_count=active_hold_count-1" in maintenance
+    assert "PastSlotWaitlistEntriesExpired" in maintenance
+    assert "past_slot_waitlist_expiry" in maintenance
+
+
+def test_patient_waitlist_listing_only_returns_upcoming_open_slots():
+    api = read("src/appointments/api/app.py")
+    start = api.index("def list_patient_waitlists")
+    end = api.index("def respond_to_waitlist_offer", start)
+    query = api[start:end]
+    assert "s.start_at > %s" in query
+    assert "s.status='OPEN'" in query
+    assert "(patient_id, now_ist())" in query
+
+
+def test_appointment_history_returns_consultation_catalogue_and_duration():
+    api = read("src/appointments/api/app.py")
+    start = api.index("def list_appointments")
+    end = api.index("def refund_percentage", start)
+    query = api[start:end]
+    assert "ctc.type_name AS consultation_type" in query
+    assert "ctc.duration_minutes AS duration_minutes" in query
+    assert "INNER JOIN consultation_type_catalogue ctc" in query
+    assert "reschedule_history" in query
+
+
+def test_reschedule_reconciles_waitlist_for_target_slot():
+    worker = read("src/appointments/reschedule_worker/app.py")
+    assert "Resolve your existing waitlist offer for the target slot" in worker
+    assert "SET status='CANCELLED', cancelled_at=NOW()" in worker
+    assert "WHERE patient_id=%s AND slot_id=%s AND status='WAITING'" in worker
+
+
+def test_patient_appointment_and_reschedule_views_show_full_consultation_details():
+    history = read("dashboard/templates/patient_appointments.html")
+    detail = read("dashboard/templates/patient_appointment_detail.html")
+    css = read("dashboard/static/css/style.css")
+    assert "appointment.consultation_type" in history
+    assert "appointment.duration_minutes" in history
+    assert "appointment.consultation_description" in detail
+    assert "appointment.reschedule_history" in detail
+    assert "reschedule-slot-grid" in detail
+    assert ".reschedule-slot-card" in css
+    assert ".appointment-detail-sections" in css

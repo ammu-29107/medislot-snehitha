@@ -199,6 +199,25 @@ def reserve_target(operation_id):
                     "Target slot must match the original doctor and consultation type"
                 )
 
+            cursor.execute(
+                """
+                SELECT w.waitlist_entry_id
+                FROM waitlist_entries w
+                INNER JOIN waitlist_offers o
+                  ON o.waitlist_entry_id=w.waitlist_entry_id
+                 AND o.status='PENDING'
+                WHERE w.patient_id=%s AND w.slot_id=%s
+                  AND w.status='OFFERED'
+                LIMIT 1
+                FOR UPDATE
+                """,
+                (op["patient_id"], op["target_slot_id"]),
+            )
+            if cursor.fetchone():
+                raise RuntimeError(
+                    "Resolve your existing waitlist offer for the target slot before rescheduling"
+                )
+
             if (
                 int(target["booked_count"])
                 + int(target["active_hold_count"])
@@ -345,6 +364,18 @@ def update_appointment(operation_id):
 
             if cursor.rowcount != 1:
                 raise RuntimeError("Appointment update failed")
+
+            # If the patient was waiting for this same target slot, the
+            # successful reschedule now fulfils that intent. Remove the stale
+            # queue entry so it cannot later receive a redundant offer.
+            cursor.execute(
+                """
+                UPDATE waitlist_entries
+                SET status='CANCELLED', cancelled_at=NOW()
+                WHERE patient_id=%s AND slot_id=%s AND status='WAITING'
+                """,
+                (op["patient_id"], op["target_slot_id"]),
+            )
 
             cursor.execute(
                 """

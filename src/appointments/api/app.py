@@ -410,6 +410,9 @@ def list_appointments(cursor, role, user_id, appointment_id=None):
             a.cancelled_at, a.cancellation_reason,
             a.slot_id, s.doctor_id, s.start_at, s.end_at,
             s.status AS slot_status, s.consultation_type_id,
+            ctc.type_name AS consultation_type,
+            ctc.duration_minutes AS duration_minutes,
+            ct.description AS consultation_description,
             a.consultation_fee_snapshot AS consultation_fee,
             d.full_name AS doctor_name,
             p.full_name AS patient_full_name,
@@ -421,6 +424,8 @@ def list_appointments(cursor, role, user_id, appointment_id=None):
         INNER JOIN slots s ON s.slot_id = a.slot_id
         INNER JOIN consultation_types ct
             ON ct.consultation_type_id = s.consultation_type_id
+        INNER JOIN consultation_type_catalogue ctc
+            ON ctc.catalogue_id = ct.catalogue_id
         INNER JOIN doctors d ON d.doctor_id = s.doctor_id
         INNER JOIN hospitals h ON h.hospital_id = d.hospital_id
         WHERE {owner_column} = %s
@@ -434,6 +439,25 @@ def list_appointments(cursor, role, user_id, appointment_id=None):
     rows = cursor.fetchall()
     if appointment_id is not None and not rows:
         raise ApiError(404, "Appointment not found")
+
+    if appointment_id is not None and rows:
+        cursor.execute(
+            """
+            SELECT h.reschedule_number, h.reason, h.rescheduled_at,
+                   h.previous_slot_id, h.new_slot_id,
+                   old_slot.start_at AS previous_start_at,
+                   old_slot.end_at AS previous_end_at,
+                   new_slot.start_at AS new_start_at,
+                   new_slot.end_at AS new_end_at
+            FROM appointment_reschedule_history h
+            INNER JOIN slots old_slot ON old_slot.slot_id=h.previous_slot_id
+            INNER JOIN slots new_slot ON new_slot.slot_id=h.new_slot_id
+            WHERE h.appointment_id=%s
+            ORDER BY h.reschedule_number
+            """,
+            (appointment_id,),
+        )
+        rows[0]["reschedule_history"] = cursor.fetchall()
 
     if role == "PATIENT":
         quote_time = now_ist()
@@ -1269,11 +1293,16 @@ def list_reschedule_slots(cursor, patient_id, appointment_id):
         SELECT s.slot_id, s.start_at, s.end_at, s.capacity,
                s.booked_count, s.active_hold_count,
                ct.consultation_fee,
+               ctc.type_name AS consultation_type,
+               ctc.duration_minutes AS duration_minutes,
+               ct.description AS consultation_description,
                GREATEST(s.capacity - s.booked_count - s.active_hold_count, 0) AS free_seats
         FROM slots s
         INNER JOIN consultation_types ct
           ON ct.consultation_type_id=s.consultation_type_id
          AND ct.doctor_id=s.doctor_id
+        INNER JOIN consultation_type_catalogue ctc
+          ON ctc.catalogue_id=ct.catalogue_id
         INNER JOIN doctors d ON d.doctor_id=s.doctor_id AND d.status='ACTIVE'
         WHERE s.doctor_id=%s
           AND s.consultation_type_id=%s
@@ -1442,13 +1471,15 @@ def list_patient_waitlists(cursor, patient_id):
         INNER JOIN consultation_type_catalogue ctc ON ctc.catalogue_id=ct.catalogue_id
         LEFT JOIN waitlist_offers o ON o.waitlist_entry_id=w.waitlist_entry_id AND o.status='PENDING'
         WHERE w.patient_id=%s AND w.status IN ('WAITING','OFFERED')
+          AND s.start_at > %s
+          AND s.status='OPEN'
           AND NOT EXISTS (
               SELECT 1 FROM appointments a
               WHERE a.patient_id=w.patient_id AND a.slot_id=w.slot_id
                 AND a.status='CONFIRMED'
           )
         ORDER BY w.joined_at
-    """, (patient_id,))
+    """, (patient_id, now_ist()))
     return cursor.fetchall()
 
 

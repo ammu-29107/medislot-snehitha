@@ -15,16 +15,52 @@
             {% include "_flash_messages.html" %}
             <section class="panel appointment-detail-panel">
                 <div class="panel-heading"><h3>Appointment details</h3><span class="status-badge status-neutral">{{ appointment.status|default('UNKNOWN')|replace('_',' ')|title }}</span></div>
-                <dl class="appointment-detail-grid">
-                    <div><dt>Doctor</dt><dd>Dr. {{ appointment.doctor_name|default('Doctor') }}</dd></div>
-                    <div><dt>Booking reference</dt><dd>{{ appointment.booking_reference|default('—') }}</dd></div>
-                    <div><dt>Date &amp; time</dt><dd>{{ appointment.start_at|ist_datetime }}</dd></div>
-                    <div><dt>Consultation fee</dt><dd>₹{{ appointment.consultation_fee|default('0.00') }}</dd></div>
-                    <div><dt>Appointment status</dt><dd>{{ appointment.status|default('UNKNOWN')|replace('_',' ')|title }}</dd></div>
-                    {% if appointment.completed_at %}<div><dt>Completed</dt><dd>{{ appointment.completed_at|ist_datetime }}</dd></div>{% endif %}
-                    {% if appointment.cancelled_at %}<div><dt>Cancelled at</dt><dd>{{ appointment.cancelled_at|ist_datetime }}</dd></div>{% endif %}
-                    {% if appointment.cancellation_reason %}<div><dt>Cancellation reason</dt><dd>{{ appointment.cancellation_reason }}</dd></div>{% endif %}
-                </dl>
+                <div class="appointment-detail-sections">
+                    <section class="detail-section">
+                        <h4>Consultation</h4>
+                        <dl class="appointment-detail-grid">
+                            <div><dt>Consultation type</dt><dd>{{ appointment.consultation_type|default('Consultation') }}</dd></div>
+                            <div><dt>Duration</dt><dd>{{ appointment.duration_minutes|default('—') }}{% if appointment.duration_minutes %} minutes{% endif %}</dd></div>
+                            <div><dt>Consultation details</dt><dd>{{ appointment.consultation_description|default('No additional description provided') }}</dd></div>
+                            <div><dt>Consultation fee</dt><dd>₹{{ appointment.consultation_fee|default('0.00') }}</dd></div>
+                        </dl>
+                    </section>
+                    <section class="detail-section">
+                        <h4>Doctor and booking</h4>
+                        <dl class="appointment-detail-grid">
+                            <div><dt>Doctor</dt><dd>Dr. {{ appointment.doctor_name|default('Doctor') }}</dd></div>
+                            <div><dt>Hospital</dt><dd>{{ appointment.hospital_name|default('—') }}</dd></div>
+                            <div><dt>Location</dt><dd>{{ appointment.city|default('—') }}</dd></div>
+                            <div><dt>Booking reference</dt><dd class="mono">{{ appointment.booking_reference|default('—') }}</dd></div>
+                        </dl>
+                    </section>
+                    <section class="detail-section">
+                        <h4>Appointment timing and status</h4>
+                        <dl class="appointment-detail-grid">
+                            <div><dt>Start</dt><dd>{{ appointment.start_at|ist_datetime }}</dd></div>
+                            <div><dt>End</dt><dd>{{ appointment.end_at|ist_datetime }}</dd></div>
+                            <div><dt>Appointment ID</dt><dd>{{ appointment.appointment_id }}</dd></div>
+                            <div><dt>Appointment status</dt><dd>{{ appointment.status|default('UNKNOWN')|replace('_',' ')|title }}</dd></div>
+                            {% if appointment.completed_at %}<div><dt>Completed</dt><dd>{{ appointment.completed_at|ist_datetime }}</dd></div>{% endif %}
+                            {% if appointment.cancelled_at %}<div><dt>Cancelled at</dt><dd>{{ appointment.cancelled_at|ist_datetime }}</dd></div>{% endif %}
+                            {% if appointment.cancellation_reason %}<div><dt>Cancellation reason</dt><dd>{{ appointment.cancellation_reason }}</dd></div>{% endif %}
+                        </dl>
+                    </section>
+                </div>
+                {% if appointment.reschedule_history %}
+                <section class="detail-section reschedule-history-section">
+                    <h4>Reschedule history</h4>
+                    <ol class="reschedule-history-list">
+                    {% for item in appointment.reschedule_history %}
+                        <li>
+                            <strong>Change {{ item.reschedule_number }}</strong>
+                            <span>From {{ item.previous_start_at|ist_datetime }} to {{ item.new_start_at|ist_datetime }}</span>
+                            <small>{{ item.rescheduled_at|ist_datetime }}{% if item.reason %} · {{ item.reason }}{% endif %}</small>
+                        </li>
+                    {% endfor %}
+                    </ol>
+                </section>
+                {% endif %}
                 {% if appointment.status == 'CONFIRMED' %}
                     <div class="appointment-cancel-quote">
                         <span>Estimated refund if cancelled now: <strong>₹{{ appointment.refund_quote_amount|default('0.00') }}</strong></span>
@@ -36,16 +72,23 @@
                     <form method="POST" action="{{ url_for('patient_submit_reschedule', appointment_id=appointment.appointment_id) }}" class="form-grid">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <input type="hidden" name="idempotency_key" value="{{ reschedule_idempotency_key }}">
-                        <label class="form-span-2">Choose a new appointment slot
-                            <select name="target_slot_id" required>
-                                <option value="">Select an available date and time</option>
+                        <div class="form-span-2">
+                            <p class="field-label">Choose your new appointment slot</p>
+                            <div class="reschedule-slot-grid">
                                 {% for slot in reschedule_slots %}
-                                <option value="{{ slot.slot_id }}">
-                                    {{ slot.start_at|ist_datetime }} – {{ slot.end_at|ist_datetime }} · {{ slot.free_seats }} seat(s) · ₹{{ slot.consultation_fee }}
-                                </option>
+                                <label class="reschedule-slot-option">
+                                    <input type="radio" name="target_slot_id" value="{{ slot.slot_id }}" required>
+                                    <span class="reschedule-slot-card">
+                                        <strong>{{ slot.start_at|ist_datetime }}</strong>
+                                        <span>{{ slot.end_at|ist_datetime }}</span>
+                                        <span>{{ slot.consultation_type|default(appointment.consultation_type) }} · {{ slot.duration_minutes|default(appointment.duration_minutes) }} min</span>
+                                        {% if slot.consultation_description %}<small>{{ slot.consultation_description }}</small>{% endif %}
+                                        <span class="reschedule-slot-meta">₹{{ slot.consultation_fee }} · {{ slot.free_seats }} seat(s) available</span>
+                                    </span>
+                                </label>
                                 {% endfor %}
-                            </select>
-                        </label>
+                            </div>
+                        </div>
                         <label class="form-span-2">Reason (optional)<input type="text" name="reason" maxlength="500" placeholder="Reason for rescheduling"></label>
                         <p class="muted form-span-2">Only future slots for the same doctor and consultation type are shown. Slot availability is checked again when you submit.</p>
                         <button class="btn btn-primary" type="submit">Submit reschedule</button>

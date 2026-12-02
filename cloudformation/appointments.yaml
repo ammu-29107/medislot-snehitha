@@ -1145,6 +1145,43 @@ Resources:
         Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
       Target: !Sub 'integrations/${AppointmentsIntegration}'
 
+  # --------------------------------------------------
+  # PATIENT AND DOCTOR NOTIFICATION ROUTES
+  # --------------------------------------------------
+
+  NotificationsGetRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'GET /notifications'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${AppointmentsIntegration}'
+
+  NotificationsReadAllRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'POST /notifications/read-all'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${AppointmentsIntegration}'
+
+  NotificationReadRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'POST /notifications/{notificationId}/read'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !ImportValue
+        Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${AppointmentsIntegration}'
+
   PatientWaitlistOfferAcceptRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:

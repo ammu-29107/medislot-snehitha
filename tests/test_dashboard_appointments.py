@@ -176,8 +176,8 @@ def test_patient_appointment_detail_loads_eligible_reschedule_slots(monkeypatch)
         if path.endswith("/reschedule-slots"):
             return ({"slots": [{
                 "slot_id": 91,
-                "start_at": "2026-12-01T10:00:00",
-                "end_at": "2026-12-01T10:30:00",
+                "start_at": "2026-12-10T10:00:00",
+                "end_at": "2026-12-10T10:30:00",
                 "free_seats": 1,
                 "consultation_fee": "500.00",
             }]}, 200)
@@ -193,7 +193,7 @@ def test_patient_appointment_detail_loads_eligible_reschedule_slots(monkeypatch)
     monkeypatch.setattr(dashboard_module, "call_doctor_api", fake_call)
     response = _client("PATIENT").get("/patient/appointments/12")
     assert response.status_code == 200
-    assert b"Select an available date and time" in response.data
+    assert b"Choose your new appointment slot" in response.data
     assert b'value="91"' in response.data
     assert any(path.endswith("/reschedule-slots") for _, path in calls)
 
