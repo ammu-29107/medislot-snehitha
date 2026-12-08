@@ -72,11 +72,22 @@
                     <form method="POST" action="{{ url_for('patient_submit_reschedule', appointment_id=appointment.appointment_id) }}" class="form-grid">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <input type="hidden" name="idempotency_key" value="{{ reschedule_idempotency_key }}">
-                        <div class="form-span-2">
-                            <p class="field-label">Choose your new appointment slot</p>
-                            <div class="reschedule-slot-grid">
+                        <div class="form-span-2 reschedule-picker" id="reschedulePicker">
+                            <div class="reschedule-picker-heading">
+                                <div>
+                                    <p class="field-label">Choose your new appointment slot</p>
+                                    <p class="muted">Filter available timings by date to find a suitable appointment.</p>
+                                </div>
+                                <span class="reschedule-slot-count" id="rescheduleSlotCount" aria-live="polite">{{ reschedule_slots|length }} available</span>
+                            </div>
+                            <div class="reschedule-date-filters">
+                                <label>From date<input type="date" id="rescheduleDateFrom" aria-label="Reschedule start date"></label>
+                                <label>To date<input type="date" id="rescheduleDateTo" aria-label="Reschedule end date"></label>
+                                <button class="btn btn-secondary btn-sm" type="button" id="clearRescheduleDates">Show all dates</button>
+                            </div>
+                            <div class="reschedule-slot-grid" id="rescheduleSlotGrid">
                                 {% for slot in reschedule_slots %}
-                                <label class="reschedule-slot-option">
+                                <label class="reschedule-slot-option" data-slot-date="{{ slot.start_at|ist_datetime('%Y-%m-%d') }}">
                                     <input type="radio" name="target_slot_id" value="{{ slot.slot_id }}" required>
                                     <span class="reschedule-slot-card">
                                         <strong>{{ slot.start_at|ist_datetime }}</strong>
@@ -88,10 +99,16 @@
                                 </label>
                                 {% endfor %}
                             </div>
+                            <p class="reschedule-no-filter-results" id="rescheduleNoSlots" hidden>No available slots match the selected date range. Try another date.</p>
                         </div>
-                        <label class="form-span-2">Reason (optional)<input type="text" name="reason" maxlength="500" placeholder="Reason for rescheduling"></label>
-                        <p class="muted form-span-2">Only future slots for the same doctor and consultation type are shown. Slot availability is checked again when you submit.</p>
-                        <button class="btn btn-primary" type="submit">Submit reschedule</button>
+                        <div class="form-span-2 reschedule-submit-panel">
+                            <div class="reschedule-selected-slot" id="rescheduleSelectedSlot">Select an available slot to continue.</div>
+                            <label class="reschedule-reason-field" for="rescheduleReason">Reason for rescheduling <span>(optional)</span>
+                                <textarea id="rescheduleReason" name="reason" maxlength="500" rows="2" placeholder="Tell us briefly why you need to reschedule"></textarea>
+                            </label>
+                            <p class="muted">Only future slots for the same doctor and consultation type are shown. Availability is checked again when you submit.</p>
+                            <button class="btn btn-primary" type="submit">Confirm reschedule</button>
+                        </div>
                     </form>
                     {% else %}
                     <div class="empty-state compact-empty"><h4>No eligible slots available</h4><p>There are no future slots matching this appointment, or the reschedule limit/cutoff has been reached.</p></div>

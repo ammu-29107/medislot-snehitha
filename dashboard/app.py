@@ -1499,6 +1499,27 @@ def schedule():
         active_page="schedule",
     )
 
+@app.route("/blackout-dates/<int:blackout_id>/delete", methods=["POST"])
+@doctor_required
+def delete_blackout_date_view(blackout_id):
+    if not dashboard_csrf_valid():
+        flash("Your request could not be verified. Refresh the page and try again.", "error")
+        return redirect(url_for("blackout_dates"))
+
+    data, status = call_doctor_api(
+        "DELETE", f"/doctor/blackout-dates/{blackout_id}"
+    )
+    if status == 200:
+        flash(
+            "Blackout removed. "
+            f"{data.get('slots_restored', 0)} future slot(s) restored.",
+            "success",
+        )
+    else:
+        flash(data.get("message", "Unable to remove the blackout period."), "error")
+    return redirect(url_for("blackout_dates"))
+
+
 @app.route("/blackout-dates", methods=["GET", "POST"])
 @doctor_required
 def blackout_dates():

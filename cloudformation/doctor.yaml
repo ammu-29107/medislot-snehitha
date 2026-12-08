@@ -645,6 +645,19 @@ Resources:
           Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
       Target: !Sub 'integrations/${SchedulingIntegration}'
 
+  BlackoutDatesDeleteRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'DELETE /doctor/blackout-dates/{blackoutId}'
+      AuthorizationType: CUSTOM
+      AuthorizerId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${SchedulingIntegration}'
+
   AvailabilityPatternsGetRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:

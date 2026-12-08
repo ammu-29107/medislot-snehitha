@@ -285,6 +285,7 @@ CREATE TABLE IF NOT EXISTS slots (
         'OPEN',
         'BLOCKED',
         'CANCELLED',
+        'PASSED',
         'COMPLETED'
     ) NOT NULL DEFAULT 'OPEN',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

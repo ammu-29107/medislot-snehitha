@@ -45,7 +45,7 @@ Refresh tokens are reusable for a fixed seven-day session lifetime; refresh does
 | GET | `/doctors/me/availability` | DOCTOR | View own weekly availability |
 | PUT | `/doctors/me/availability` | DOCTOR | Create/replace own weekly availability patterns |
 | POST | `/doctors/me/blackout-dates` | DOCTOR | Create a blackout period |
-| DELETE | `/doctors/me/blackout-dates/{blackoutId}` | DOCTOR | Remove own blackout period |
+| DELETE | `/doctor/blackout-dates/{blackoutId}` | DOCTOR | Remove own blackout period and reopen eligible future slots |
 | GET | `/doctors/me/appointments` | DOCTOR | View own appointments |
 | POST | `/appointments/{appointmentId}/complete` | DOCTOR | Mark an attended appointment COMPLETED |
 | POST | `/appointments/{appointmentId}/no-show` | DOCTOR | Mark a patient who did not attend after slot end as NO_SHOW |

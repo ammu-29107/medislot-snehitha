@@ -210,6 +210,69 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
 
+    // Patient reschedule: filter the already-loaded eligible slots by their IST date.
+    const reschedulePicker = document.getElementById("reschedulePicker");
+    if (reschedulePicker) {
+        const slotCards = Array.from(reschedulePicker.querySelectorAll(".reschedule-slot-option"));
+        const fromInput = document.getElementById("rescheduleDateFrom");
+        const toInput = document.getElementById("rescheduleDateTo");
+        const clearDates = document.getElementById("clearRescheduleDates");
+        const count = document.getElementById("rescheduleSlotCount");
+        const emptyState = document.getElementById("rescheduleNoSlots");
+        const selectedSummary = document.getElementById("rescheduleSelectedSlot");
+        const dateValues = slotCards.map((card) => card.dataset.slotDate).filter(Boolean).sort();
+
+        if (dateValues.length && fromInput && toInput) {
+            fromInput.min = dateValues[0];
+            fromInput.max = dateValues[dateValues.length - 1];
+            toInput.min = dateValues[0];
+            toInput.max = dateValues[dateValues.length - 1];
+            // Start with the earliest available date so patients don't face a long list.
+            fromInput.value = dateValues[0];
+            toInput.value = dateValues[0];
+        }
+
+        const filterSlots = () => {
+            const from = fromInput?.value || "";
+            const to = toInput?.value || "";
+            let visible = 0;
+            slotCards.forEach((card) => {
+                const date = card.dataset.slotDate || "";
+                const show = (!from || date >= from) && (!to || date <= to);
+                card.hidden = !show;
+                if (show) visible += 1;
+            });
+            if (count) count.textContent = `${visible} of ${slotCards.length} available`;
+            if (emptyState) emptyState.hidden = visible !== 0;
+        };
+
+        fromInput?.addEventListener("change", () => {
+            if (toInput?.value && fromInput.value > toInput.value) toInput.value = fromInput.value;
+            filterSlots();
+        });
+        toInput?.addEventListener("change", () => {
+            if (fromInput?.value && toInput.value < fromInput.value) fromInput.value = toInput.value;
+            filterSlots();
+        });
+        clearDates?.addEventListener("click", () => {
+            if (fromInput) fromInput.value = "";
+            if (toInput) toInput.value = "";
+            filterSlots();
+        });
+
+        slotCards.forEach((card) => {
+            const radio = card.querySelector('input[type="radio"]');
+            radio?.addEventListener("change", () => {
+                if (!radio.checked || !selectedSummary) return;
+                const time = card.querySelector(".reschedule-slot-card strong")?.textContent?.trim() || "Selected appointment slot";
+                const details = card.querySelector(".reschedule-slot-card .reschedule-slot-meta")?.textContent?.trim() || "";
+                selectedSummary.textContent = `Selected: ${time}${details ? ` · ${details}` : ""}`;
+                selectedSummary.classList.add("has-selection");
+            });
+        });
+        filterSlots();
+    }
+
     // Patient account deactivation uses an explicit, accessible confirmation dialog.
     const deactivationDialog = document.getElementById("patientDeactivationDialog");
     const openDeactivationButton = document.getElementById("openPatientDeactivation");

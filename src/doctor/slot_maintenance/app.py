@@ -112,7 +112,7 @@ def handler(event, context):
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT slot_id
+                SELECT slot_id, booked_count
                 FROM slots
                 WHERE status = 'OPEN'
                   AND end_at <= %s
@@ -121,25 +121,33 @@ def handler(event, context):
                 (now_ist,),
             )
 
-            completed_slot_ids = [
-                str(row["slot_id"])
-                for row in cursor.fetchall()
-            ]
+            expired_slots = cursor.fetchall()
+            passed_count = 0
+            completed_count = 0
 
-            cursor.execute(
-                """
-                UPDATE slots s
-                SET s.status = 'COMPLETED'
-                WHERE s.status = 'OPEN'
-                  AND s.end_at <= %s
-                """,
-                (now_ist,),
-            )
-
-            completed_count = cursor.rowcount
-
-            for slot_id in completed_slot_ids:
-                enqueue_slot_inventory(cursor, int(slot_id))
+            for slot in expired_slots:
+                slot_id = int(slot["slot_id"])
+                target_status = (
+                    "COMPLETED"
+                    if int(slot.get("booked_count") or 0) > 0
+                    else "PASSED"
+                )
+                cursor.execute(
+                    """
+                    UPDATE slots
+                    SET status = %s
+                    WHERE slot_id = %s
+                      AND status = 'OPEN'
+                      AND end_at <= %s
+                    """,
+                    (target_status, slot_id, now_ist),
+                )
+                if cursor.rowcount:
+                    if target_status == "PASSED":
+                        passed_count += 1
+                    else:
+                        completed_count += 1
+                    enqueue_slot_inventory(cursor, slot_id)
 
         connection.commit()
 
@@ -152,6 +160,7 @@ def handler(event, context):
             "statusCode": 200,
             "body": json.dumps({
                 "message": "Slot maintenance completed",
+                "slots_marked_passed": passed_count,
                 "slots_marked_completed": completed_count,
                 "processed_at": now_ist.isoformat(),
                 "timezone": "Asia/Kolkata",

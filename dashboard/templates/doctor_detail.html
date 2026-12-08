@@ -292,19 +292,44 @@
                                                         · ₹{{ '%.2f'|format(slot.consultation_fee|float) }}
                                                     </span>
 
-                                                    <span class="slot-availability-capacity">
-                                                        {{ slot.remaining_seats }}
-                                                        {% if slot.remaining_seats|int == 1 %}
-                                                            seat remaining
-                                                        {% else %}
-                                                            seats remaining
-                                                        {% endif %}
-                                                    </span>
+                                                    {% if slot.status == 'OPEN' and not slot.patient_has_booked %}
+                                                        <span class="slot-availability-capacity">
+                                                            {{ slot.remaining_seats }}
+                                                            {% if slot.remaining_seats|int == 1 %}
+                                                                seat remaining
+                                                            {% else %}
+                                                                seats remaining
+                                                            {% endif %}
+                                                        </span>
+                                                    {% endif %}
 
-                                                    {% if slot.patient_has_booked %}
-                                                        <div class="slot-full-notice">
-                                                            <strong>Booked by you</strong>
-                                                            <p>You already have a confirmed appointment for this slot. Joining its waitlist is unavailable.</p>
+                                                    {% if slot.status == 'BLOCKED' %}
+                                                        <div class="slot-lifecycle-state slot-state-blocked">
+                                                            <strong>Blacked out</strong>
+                                                            <small>This time is unavailable due to a doctor blackout.</small>
+                                                        </div>
+                                                    {% elif slot.status == 'PASSED' %}
+                                                        <div class="slot-lifecycle-state slot-state-passed">
+                                                            <strong>Passed</strong>
+                                                            <small>This appointment time has passed.</small>
+                                                        </div>
+                                                    {% elif slot.status == 'CANCELLED' %}
+                                                        <div class="slot-lifecycle-state slot-state-cancelled">
+                                                            <strong>Cancelled</strong>
+                                                            <small>The doctor has closed this slot.</small>
+                                                        </div>
+                                                    {% elif slot.status == 'COMPLETED' %}
+                                                        <div class="slot-lifecycle-state slot-state-completed">
+                                                            <strong>Completed</strong>
+                                                            <small>This appointment time has ended.</small>
+                                                        </div>
+                                                    {% elif slot.patient_has_booked %}
+                                                        <div class="slot-booked-state" role="status">
+                                                            <span class="slot-booked-state-icon" aria-hidden="true">✓</span>
+                                                            <span>
+                                                                <strong>Booked by you</strong>
+                                                                <small>Appointment confirmed · View details in My Appointments</small>
+                                                            </span>
                                                         </div>
                                                     {% elif slot.patient_waitlist_status %}
                                                         <div class="slot-full-notice">
