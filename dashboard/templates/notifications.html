@@ -7,38 +7,96 @@
     <main class="main-content">
         <header class="topbar">
             <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button>
-            <div><span class="topbar-label">{{ role_label }} PORTAL</span><h2>Notifications</h2></div>
+            <div>
+                <span class="topbar-label">{{ role_label }} PORTAL</span>
+                <h2>Notifications</h2>
+            </div>
             {% if unread_count %}
-            <form method="post" action="{{ url_for('mark_all_notifications_read') }}">
+            <form method="post" action="{{ url_for('mark_all_notifications_read') }}" class="notifications-mark-all-form">
                 <input type="hidden" name="csrf_token" value="{{ dashboard_csrf_token() }}">
-                <button class="btn btn-secondary" type="submit">Mark all as read</button>
+                <button class="btn btn-secondary notifications-mark-all" type="submit">
+                    <span aria-hidden="true">✓</span> Mark all as read
+                </button>
             </form>
             {% endif %}
         </header>
-        <section class="page-content">
-            <div class="section-heading">
-                <div><h3>Your updates</h3><p>{{ unread_count }} unread notification(s)</p></div>
-            </div>
-            {% if notifications %}
-                <div class="card-list">
-                {% for item in notifications %}
-                    <article class="content-card" style="margin-bottom:12px;{% if not item.is_read %}border-left:4px solid #2563eb;{% endif %}">
-                        <div class="card-header">
-                            <div><h3>{{ item.title }}</h3><p>{{ item.message }}</p></div>
-                            {% if not item.is_read %}
-                            <form method="post" action="{{ url_for('mark_notification_read', notification_id=item.notification_id) }}">
-                                <input type="hidden" name="csrf_token" value="{{ dashboard_csrf_token() }}">
-                                <button class="btn btn-secondary" type="submit">Mark as read</button>
-                            </form>
-                            {% else %}<span class="status-badge">Read</span>{% endif %}
-                        </div>
-                        <small>{{ item.created_at|ist_datetime }}</small>
-                    </article>
-                {% endfor %}
+
+        <section class="page-content notifications-page">
+            <div class="notifications-intro">
+                <div>
+                    <span class="eyebrow">YOUR ACTIVITY</span>
+                    <h1>Stay up to date</h1>
+                    <p>Appointment updates, waitlist activity and important reminders in one place.</p>
                 </div>
-            {% else %}
-                <div class="empty-state"><h3>You're all caught up</h3><p>Appointment updates and reminders will appear here.</p></div>
-            {% endif %}
+                <div class="notifications-summary" aria-label="Notification summary">
+                    <div class="notifications-summary-icon" aria-hidden="true">♢</div>
+                    <div>
+                        <strong>{{ unread_count }}</strong>
+                        <span>unread {{ 'notification' if unread_count == 1 else 'notifications' }}</span>
+                    </div>
+                </div>
+            </div>
+
+            <section class="notifications-panel" aria-labelledby="notificationsHeading">
+                <div class="notifications-panel-header">
+                    <div>
+                        <h2 id="notificationsHeading">Recent notifications</h2>
+                        <p>{{ notifications|length }} {{ 'update' if notifications|length == 1 else 'updates' }} in your inbox</p>
+                    </div>
+                    {% if notifications %}
+                    <div class="notifications-filters" role="group" aria-label="Filter notifications">
+                        <button type="button" class="notification-filter is-active" data-notification-filter="all" aria-pressed="true">All <span>{{ notifications|length }}</span></button>
+                        <button type="button" class="notification-filter" data-notification-filter="unread" aria-pressed="false">Unread <span>{{ unread_count }}</span></button>
+                        <button type="button" class="notification-filter" data-notification-filter="read" aria-pressed="false">Read</button>
+                    </div>
+                    {% endif %}
+                </div>
+
+                {% if notifications %}
+                <div class="notifications-list" id="notificationsList">
+                    {% for item in notifications %}
+                    <article class="notification-item{% if not item.is_read %} is-unread{% endif %}"
+                             data-notification-state="{{ 'read' if item.is_read else 'unread' }}">
+                        <div class="notification-symbol" aria-hidden="true">
+                            {% set notification_text = (item.title ~ ' ' ~ item.message)|lower %}
+                            {% if 'cancel' in notification_text or 'refund' in notification_text %}↶
+                            {% elif 'waitlist' in notification_text or 'offer' in notification_text %}⌛
+                            {% elif 'remind' in notification_text %}◷
+                            {% elif 'reschedul' in notification_text %}⇄
+                            {% elif 'confirm' in notification_text or 'book' in notification_text %}✓
+                            {% else %}♢{% endif %}
+                        </div>
+                        <div class="notification-copy">
+                            <div class="notification-title-row">
+                                <h3>{{ item.title }}</h3>
+                                {% if not item.is_read %}<span class="notification-new-label"><span></span> New</span>{% endif %}
+                            </div>
+                            <p>{{ item.message }}</p>
+                            <div class="notification-meta">
+                                <time>{{ item.created_at|ist_datetime }}</time>
+                                {% if item.is_read %}<span class="notification-read-label">Read</span>{% else %}<span class="notification-unread-label">Unread</span>{% endif %}
+                            </div>
+                        </div>
+                        {% if not item.is_read %}
+                        <form method="post" action="{{ url_for('mark_notification_read', notification_id=item.notification_id) }}" class="notification-action">
+                            <input type="hidden" name="csrf_token" value="{{ dashboard_csrf_token() }}">
+                            <button class="notification-read-button" type="submit" aria-label="Mark {{ item.title }} as read">Mark as read</button>
+                        </form>
+                        {% else %}
+                        <span class="notification-check" aria-label="Already read">✓</span>
+                        {% endif %}
+                    </article>
+                    {% endfor %}
+                </div>
+                <p class="notifications-no-filter-results" id="notificationsNoResults" hidden>No notifications match this filter.</p>
+                {% else %}
+                <div class="notifications-empty-state">
+                    <div class="notifications-empty-icon" aria-hidden="true">♢</div>
+                    <h3>You're all caught up</h3>
+                    <p>When there are appointment updates, waitlist offers or reminders, you'll find them here.</p>
+                </div>
+                {% endif %}
+            </section>
         </section>
     </main>
 </div>

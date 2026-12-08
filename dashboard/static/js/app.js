@@ -297,6 +297,32 @@ document.addEventListener("DOMContentLoaded", () => {
         if (event.target === deactivationDialog) deactivationDialog.close();
     });
 
+    // Notifications inbox: filter the existing notification cards without a page reload.
+    const notificationFilters = document.querySelectorAll("[data-notification-filter]");
+    const notificationItems = document.querySelectorAll("[data-notification-state]");
+    const notificationNoResults = document.getElementById("notificationsNoResults");
+
+    notificationFilters.forEach((filterButton) => {
+        filterButton.addEventListener("click", () => {
+            const selectedFilter = filterButton.dataset.notificationFilter || "all";
+            let visibleCount = 0;
+
+            notificationFilters.forEach((button) => {
+                const isSelected = button === filterButton;
+                button.classList.toggle("is-active", isSelected);
+                button.setAttribute("aria-pressed", String(isSelected));
+            });
+
+            notificationItems.forEach((item) => {
+                const matches = selectedFilter === "all" || item.dataset.notificationState === selectedFilter;
+                item.hidden = !matches;
+                if (matches) visibleCount += 1;
+            });
+
+            if (notificationNoResults) notificationNoResults.hidden = visibleCount > 0;
+        });
+    });
+
     // Patient profile: switch between read-only and edit modes.
     const patientProfileView = document.getElementById("patientProfileView");
     const patientProfileEditor = document.getElementById("patientProfileEditor");
