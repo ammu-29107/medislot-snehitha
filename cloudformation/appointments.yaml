@@ -60,6 +60,14 @@ Parameters:
     Type: String
     Description: SES sender email address; CloudFormation creates the identity and SES emails a verification link
 
+  RecoveryAlertTopicArn:
+    Type: String
+    Default: ''
+    Description: Optional SNS topic ARN for persistent reschedule recovery alerts
+
+Conditions:
+  HasRecoveryAlertTopic: !Not [!Equals [!Ref RecoveryAlertTopicArn, '']]
+
 Resources:
 
   # SES sends a verification email to this address when the identity is created.
@@ -437,6 +445,9 @@ Resources:
           PROJECT_NAME: !Ref ProjectName
           ENVIRONMENT: !Ref Environment
           RESCHEDULE_STATE_MACHINE_ARN: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${ProjectName}-${Environment}-reschedule-saga'
+          RESCHEDULE_MAX_RECOVERY_ATTEMPTS: '10'
+          RESCHEDULE_RECOVERY_LEASE_SECONDS: '180'
+          RESCHEDULE_RECOVERY_STALE_MINUTES: '10'
           LOG_LEVEL: INFO
 
   RescheduleStateMachineRole:
@@ -483,7 +494,7 @@ Resources:
               },
               "ResultPath": "$.reserve",
               "Retry": [{
-                "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "States.Timeout"],
+                "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException", "OperationalError", "InterfaceError", "TimeoutError", "States.Timeout"],
                 "IntervalSeconds": 2,
                 "MaxAttempts": 3,
                 "BackoffRate": 2
@@ -507,7 +518,7 @@ Resources:
               },
               "ResultPath": "$.update",
               "Retry": [{
-                "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "States.Timeout"],
+                "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException", "OperationalError", "InterfaceError", "TimeoutError", "States.Timeout"],
                 "IntervalSeconds": 2,
                 "MaxAttempts": 2,
                 "BackoffRate": 2
@@ -531,7 +542,7 @@ Resources:
               },
               "ResultPath": "$.release",
               "Retry": [{
-                "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "States.Timeout"],
+                "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException", "OperationalError", "InterfaceError", "TimeoutError", "States.Timeout"],
                 "IntervalSeconds": 3,
                 "MaxAttempts": 3,
                 "BackoffRate": 2
@@ -553,6 +564,26 @@ Resources:
                   "operation_id.$": "$.operation_id"
                 }
               },
+              "Retry": [{
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "OperationalError",
+                  "InterfaceError",
+                  "TimeoutError",
+                  "States.Timeout"
+                ],
+                "IntervalSeconds": 3,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              }],
+              "Catch": [{
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.error",
+                "Next": "MarkRecoveryRequired"
+              }],
               "End": true
             },
             "CompensateTarget": {
@@ -565,7 +596,92 @@ Resources:
                   "operation_id.$": "$.operation_id"
                 }
               },
-              "End": true
+              "Retry": [{
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "OperationalError",
+                  "InterfaceError",
+                  "TimeoutError",
+                  "States.Timeout"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 4,
+                "BackoffRate": 2
+              }],
+              "Catch": [{
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.error",
+                "Next": "RecordCompensationFailure"
+              }],
+              "ResultPath": "$.compensation",
+              "Next": "CompensationOutcome"
+            },
+            "CompensationOutcome": {
+              "Type": "Choice",
+              "Choices": [{
+                "Variable": "$.compensation.Payload.status",
+                "StringEquals": "RECOVERY_REQUIRED",
+                "Next": "ForwardRecoveryPending"
+              }, {
+                "Variable": "$.compensation.Payload.status",
+                "StringEquals": "MANUAL_REVIEW",
+                "Next": "ManualReviewRequired"
+              }],
+              "Default": "CompensationComplete"
+            },
+            "CompensationComplete": {
+              "Type": "Succeed"
+            },
+            "ForwardRecoveryPending": {
+              "Type": "Fail",
+              "Error": "RescheduleForwardRecoveryPending",
+              "Cause": "The appointment update committed; preserve the target booking and let the scheduled worker release the original slot."
+            },
+            "ManualReviewRequired": {
+              "Type": "Fail",
+              "Error": "RescheduleManualReviewRequired",
+              "Cause": "This reschedule operation reached MANUAL_REVIEW and requires operator reconciliation."
+            },
+            "RecordCompensationFailure": {
+              "Type": "Task",
+              "Resource": "arn:${AWS::Partition}:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${RescheduleWorkerFunction.Arn}",
+                "Payload": {
+                  "action": "record_recovery_failure",
+                  "operation_id.$": "$.operation_id",
+                  "error.$": "$.error.Cause"
+                }
+              },
+              "Retry": [{
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "OperationalError",
+                  "InterfaceError",
+                  "TimeoutError",
+                  "States.Timeout"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              }],
+              "Catch": [{
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.recoveryWriteError",
+                "Next": "RecoveryWriteFailed"
+              }],
+              "Next": "CompensationFailed"
+            },
+            "CompensationFailed": {
+              "Type": "Fail",
+              "Error": "RescheduleCompensationFailed",
+              "Cause": "Target-seat compensation failed after retries; the scheduled recovery worker will retry from RDS state."
             },
             "MarkRecoveryRequired": {
               "Type": "Task",
@@ -575,10 +691,35 @@ Resources:
                 "Payload": {
                   "action": "mark_recovery_required",
                   "operation_id.$": "$.operation_id",
-                  "error.$": "$.error"
+                  "error.$": "$.error.Cause"
                 }
               },
-              "End": true
+              "Retry": [{
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "OperationalError",
+                  "InterfaceError",
+                  "TimeoutError",
+                  "States.Timeout"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              }],
+              "Catch": [{
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.recoveryWriteError",
+                "Next": "RecoveryWriteFailed"
+              }],
+              "Next": "ForwardRecoveryPending"
+            },
+            "RecoveryWriteFailed": {
+              "Type": "Fail",
+              "Error": "RescheduleRecoveryStateWriteFailed",
+              "Cause": "Could not persist reschedule recovery state. The scheduled recovery worker will retry from the last committed RDS state."
             }
           }
         }
@@ -876,6 +1017,25 @@ Resources:
         RoleArn: !GetAtt AppointmentJobsScheduleRole.Arn
         Input: '{"action":"process_no_shows"}'
 
+  RescheduleRecoveryManualReviewAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-reschedule-manual-review'
+      AlarmDescription: Reschedule operations reached MANUAL_REVIEW and require operator attention.
+      Namespace: MediSlot
+      MetricName: RescheduleRecoveryManualReview
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If
+        - HasRecoveryAlertTopic
+        - [!Ref RecoveryAlertTopicArn]
+        - !Ref AWS::NoValue
+
   RescheduleRecoveryScheduleRole:
     Type: AWS::IAM::Role
     Properties:
@@ -906,6 +1066,9 @@ Resources:
         Arn: !GetAtt RescheduleWorkerFunction.Arn
         RoleArn: !GetAtt RescheduleRecoveryScheduleRole.Arn
         Input: '{"action":"recover_pending"}'
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 3600
+          MaximumRetryAttempts: 3
 
   # --------------------------------------------------
   # EXISTING HTTP API INTEGRATION

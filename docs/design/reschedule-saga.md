@@ -30,9 +30,12 @@ Forward states:
 
 Failure/recovery states:
 
-- `COMPENSATING`
-- `RECOVERY_REQUIRED`
-- `FAILED`
+- `COMPENSATING` — target-seat compensation is being attempted.
+- `RECOVERY_REQUIRED` — the appointment has moved; forward recovery must release the original seat.
+- `FAILED` — target-seat compensation completed and the appointment remains on the original slot.
+- `MANUAL_REVIEW` — bounded automatic recovery attempts were exhausted; operator intervention is required.
+
+Recovery claims use an atomic conditional database update and a time-limited lease (`recovery_claim_token`, `recovery_claimed_until`) so overlapping scheduler invocations do not process the same operation concurrently. `recovery_attempts` is bounded by `RESCHEDULE_MAX_RECOVERY_ATTEMPTS` (default 10).
 
 The operation record is durable business state; Step Functions execution history is additional operational evidence.
 
@@ -53,6 +56,10 @@ The operation record is durable business state; Step Functions execution history
 | Target reservation fails | Mark operation failed; original appointment unchanged |
 | Appointment update fails after target reserve | Release target hold exactly once; mark operation failed |
 | Original slot release fails after appointment update | Keep appointment on target; mark `RECOVERY_REQUIRED`; retry forward release; do not move appointment back |
+| Completion/outbox finalization fails after original release | Preserve `ORIGINAL_SLOT_RELEASED`; retry completion only, never decrement the original seat again |
+| Compensation fails | Preserve `TARGET_RESERVED`; record the failure and retry compensation from the scheduler |
+| Recovery status write fails | Step Functions fails visibly; the stale RDS state remains eligible for scheduled recovery after the claim lease expires |
+| Recovery attempts reach the configured maximum | Move to `MANUAL_REVIEW`, emit a CloudWatch metric, and raise the CloudWatch alarm |
 | Lambda times out after a committed step | Re-read operation and appointment state; do not repeat the committed mutation |
 | EventBridge publication fails | Retry outbox publication with same event identity; do not repeat booking/capacity mutations |
 | Notification consumer fails | Retry independently; do not roll back a completed reschedule |
@@ -61,13 +68,15 @@ The brief interval after the RDS appointment update and before original-slot rel
 
 ## 6. Idempotency and recovery
 
-Every saga execution has a stable operation ID. Capacity mutations and status transitions occur in the same SQL transaction and are guarded by operation status. Recovery scans stale `APPOINTMENT_UPDATED`, `RECOVERY_REQUIRED`, `ORIGINAL_SLOT_RELEASED` and `TARGET_RESERVED` operations:
+Every saga execution has a stable operation ID. Capacity mutations and status transitions occur in the same SQL transaction and are guarded by operation status. Recovery scans stale `INITIATED`, `TARGET_RESERVED`, `COMPENSATING`, `APPOINTMENT_UPDATED`, `RECOVERY_REQUIRED` and `ORIGINAL_SLOT_RELEASED` operations. It first checks whether the deterministic Step Functions execution is still running, then claims eligible work using an atomic conditional `UPDATE ... ORDER BY ... LIMIT 1` and a time-limited database lease.
 
-- `TARGET_RESERVED` means the appointment has not moved; compensate the target hold.
+- `INITIATED` means RDS intent committed but the execution was not linked; retry `StartExecution` with the deterministic operation name.
+- `TARGET_RESERVED` or `COMPENSATING` means the appointment has not moved; retry target-hold compensation.
 - `APPOINTMENT_UPDATED` or `RECOVERY_REQUIRED` means the appointment moved; resume original-slot release.
 - `ORIGINAL_SLOT_RELEASED` means complete the operation and publish the stable completion event if not already committed.
+- `MANUAL_REVIEW` is excluded from automatic recovery and requires operator reconciliation.
 
-Ambiguous states are marked `RECOVERY_REQUIRED`; never apply speculative counter changes.
+A failed recovery attempt records `last_error` and increments `recovery_attempts` without changing the saga's recovery direction. If the database is unavailable and the failure cannot be recorded, the lease expires and the next scheduler run can retry. Never apply speculative counter changes.
 
 ## 7. Completion event
 

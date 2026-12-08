@@ -615,7 +615,8 @@ CREATE TABLE IF NOT EXISTS reschedule_operations (
         'COMPENSATING',
         'RECOVERY_REQUIRED',
         'COMPLETED',
-        'FAILED'
+        'FAILED',
+        'MANUAL_REVIEW'
     ) NOT NULL DEFAULT 'INITIATED',
 
     step_functions_execution_arn VARCHAR(512) NULL,
@@ -628,6 +629,8 @@ CREATE TABLE IF NOT EXISTS reschedule_operations (
     compensation_attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
     recovery_attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
     last_error TEXT NULL,
+    recovery_claim_token CHAR(36) NULL,
+    recovery_claimed_until DATETIME NULL,
 
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -642,6 +645,7 @@ CREATE TABLE IF NOT EXISTS reschedule_operations (
 
     KEY idx_reschedule_appointment (appointment_id, created_at),
     KEY idx_reschedule_status_updated (status, updated_at),
+    KEY idx_reschedule_recovery_claim (status, updated_at, recovery_claimed_until),
 
     CONSTRAINT fk_reschedule_operation_appointment
         FOREIGN KEY (appointment_id)

@@ -16,6 +16,10 @@ ssm = boto3.client("ssm")
 cloudwatch = boto3.client("cloudwatch")
 stepfunctions = boto3.client("stepfunctions")
 RESCHEDULE_STATE_MACHINE_ARN = os.getenv("RESCHEDULE_STATE_MACHINE_ARN", "")
+MAX_RECOVERY_ATTEMPTS = max(1, int(os.getenv("RESCHEDULE_MAX_RECOVERY_ATTEMPTS", "10")))
+RECOVERY_LEASE_SECONDS = max(60, int(os.getenv("RESCHEDULE_RECOVERY_LEASE_SECONDS", "180")))
+RECOVERY_STALE_MINUTES = max(1, int(os.getenv("RESCHEDULE_RECOVERY_STALE_MINUTES", "10")))
+RECOVERY_BATCH_SIZE = 10
 
 DB_HOST = os.environ["DB_HOST"]
 DB_NAME = os.getenv("DB_NAME", "medislot")
@@ -26,7 +30,17 @@ IST = ZoneInfo("Asia/Kolkata")
 
 
 def publish_metric(name):
-    cloudwatch.put_metric_data(Namespace="MediSlot", MetricData=[{"MetricName": name, "Value": 1, "Unit": "Count"}])
+    cloudwatch.put_metric_data(
+        Namespace="MediSlot",
+        MetricData=[{"MetricName": name, "Value": 1, "Unit": "Count"}],
+    )
+
+
+def publish_metric_safely(name):
+    try:
+        publish_metric(name)
+    except Exception:
+        logger.exception("Could not publish CloudWatch metric %s", name)
 
 def now_ist():
     return datetime.now(IST).replace(tzinfo=None)
@@ -556,7 +570,7 @@ def complete_operation(operation_id):
             )
 
         connection.commit()
-        publish_metric("ReschedulesSucceeded")
+        publish_metric_safely("ReschedulesSucceeded")
         return {"operation_id": operation_id, "status": "COMPLETED"}
 
     except Exception:
@@ -573,7 +587,7 @@ def compensate_target(operation_id):
         with connection.cursor() as cursor:
             op = get_operation(cursor, operation_id)
 
-            if op["status"] in ("FAILED", "COMPLETED", "ORIGINAL_SLOT_RELEASED"):
+            if op["status"] in ("FAILED", "COMPLETED", "ORIGINAL_SLOT_RELEASED", "MANUAL_REVIEW"):
                 connection.commit()
                 return {"operation_id": operation_id, "status": op["status"]}
 
@@ -632,7 +646,7 @@ def compensate_target(operation_id):
 
         connection.commit()
         if op["status"] in ("TARGET_RESERVED", "COMPENSATING"):
-            publish_metric("ReschedulesCompensated")
+            publish_metric_safely("ReschedulesCompensated")
         return {"operation_id": operation_id, "status": "FAILED"}
 
     except Exception:
@@ -642,31 +656,43 @@ def compensate_target(operation_id):
         connection.close()
 
 
-def mark_recovery_required(operation_id, error):
-    connection = get_connection()
 
+def mark_recovery_required(operation_id, error):
+    """Move a forward-recovery operation into RECOVERY_REQUIRED."""
+    connection = get_connection()
+    result_status = "RECOVERY_REQUIRED"
     try:
         with connection.cursor() as cursor:
+            op = get_operation(cursor, operation_id)
+            if op["status"] == "MANUAL_REVIEW":
+                connection.commit()
+                return {"operation_id": operation_id, "status": "MANUAL_REVIEW"}
+            if op["status"] not in (
+                "APPOINTMENT_UPDATED", "RECOVERY_REQUIRED", "ORIGINAL_SLOT_RELEASED"
+            ):
+                connection.commit()
+                return {"operation_id": operation_id, "status": op["status"]}
+
+            next_attempt = int(op.get("recovery_attempts") or 0) + 1
+            # ORIGINAL_SLOT_RELEASED must remain distinguishable: retry only
+            # completion/outbox finalization, never decrement the old seat again.
+            if op["status"] == "ORIGINAL_SLOT_RELEASED":
+                result_status = "ORIGINAL_SLOT_RELEASED"
+            if next_attempt >= MAX_RECOVERY_ATTEMPTS:
+                result_status = "MANUAL_REVIEW"
             cursor.execute(
                 """
                 UPDATE reschedule_operations
-                SET status = 'RECOVERY_REQUIRED',
-                    recovery_attempts = recovery_attempts + 1,
-                    last_error = %s
-                WHERE operation_id = %s
-                  AND status IN (
-                    'APPOINTMENT_UPDATED',
-                    'RECOVERY_REQUIRED',
-                    'ORIGINAL_SLOT_RELEASED'
-                  )
+                SET status=%s, recovery_attempts=%s, last_error=%s,
+                    recovery_claim_token=NULL, recovery_claimed_until=NULL
+                WHERE operation_id=%s
                 """,
-                (str(error)[:4000], operation_id),
+                (result_status, next_attempt, str(error)[:4000], operation_id),
             )
         connection.commit()
-        return {
-            "operation_id": operation_id,
-            "status": "RECOVERY_REQUIRED",
-        }
+        if result_status == "MANUAL_REVIEW":
+            publish_metric_safely("RescheduleRecoveryManualReview")
+        return {"operation_id": operation_id, "status": result_status}
     except Exception:
         connection.rollback()
         raise
@@ -674,24 +700,69 @@ def mark_recovery_required(operation_id, error):
         connection.close()
 
 
+def record_recovery_failure(operation_id, error, claim_token=None):
+    """Record a failed recovery attempt without changing compensation/forward direction."""
+    connection = get_connection()
+    try:
+        with connection.cursor() as cursor:
+            op = get_operation(cursor, operation_id)
+            if op["status"] in ("FAILED", "COMPLETED", "MANUAL_REVIEW"):
+                connection.commit()
+                return {"operation_id": operation_id, "status": op["status"]}
+            if claim_token and op.get("recovery_claim_token") != claim_token:
+                connection.commit()
+                return {"operation_id": operation_id, "status": op["status"], "claim_lost": True}
+
+            next_attempt = int(op.get("recovery_attempts") or 0) + 1
+            next_status = "MANUAL_REVIEW" if next_attempt >= MAX_RECOVERY_ATTEMPTS else op["status"]
+            compensation_increment = 1 if op["status"] in ("TARGET_RESERVED", "COMPENSATING") else 0
+            cursor.execute(
+                """
+                UPDATE reschedule_operations
+                SET status=%s, recovery_attempts=%s,
+                    compensation_attempts=compensation_attempts+%s,
+                    last_error=%s,
+                    recovery_claim_token=NULL, recovery_claimed_until=NULL
+                WHERE operation_id=%s
+                """,
+                (next_status, next_attempt, compensation_increment, str(error)[:4000], operation_id),
+            )
+        connection.commit()
+        if next_status == "MANUAL_REVIEW":
+            logger.error("Reschedule operation %s reached MANUAL_REVIEW", operation_id)
+            publish_metric_safely("RescheduleRecoveryManualReview")
+        return {"operation_id": operation_id, "status": next_status, "recovery_attempts": next_attempt}
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def _execution_arn(operation_id):
+    if not RESCHEDULE_STATE_MACHINE_ARN:
+        return None
+    return RESCHEDULE_STATE_MACHINE_ARN.replace(":stateMachine:", ":execution:") + ":" + operation_id
+
+
+def _is_execution_running(operation_id):
+    execution_arn = _execution_arn(operation_id)
+    if not execution_arn:
+        return False
+    try:
+        return stepfunctions.describe_execution(executionArn=execution_arn).get("status") == "RUNNING"
+    except Exception as exc:
+        missing = getattr(stepfunctions.exceptions, "ExecutionDoesNotExist", None)
+        if missing and isinstance(exc, missing):
+            return False
+        raise
 
 
 def recover_initiated_operation(operation_id):
-    """Start a saga whose DB intent committed but Step Functions did not start.
-
-    The operation ID is the deterministic Step Functions execution name. If the
-    original start call succeeded but its response was lost, ExecutionAlreadyExists
-    prevents a duplicate saga. A still-running execution is linked back to RDS.
-    Terminal executions that left the operation INITIATED are surfaced for manual
-    reconciliation rather than being silently retried with a second saga.
-    """
+    """Start a committed operation intent using its deterministic execution name."""
     if not RESCHEDULE_STATE_MACHINE_ARN:
         raise RuntimeError("RESCHEDULE_STATE_MACHINE_ARN is not configured")
-
-    execution_arn = (
-        RESCHEDULE_STATE_MACHINE_ARN.replace(":stateMachine:", ":execution:")
-        + ":" + operation_id
-    )
+    execution_arn = _execution_arn(operation_id)
     try:
         result = stepfunctions.start_execution(
             stateMachineArn=RESCHEDULE_STATE_MACHINE_ARN,
@@ -706,71 +777,165 @@ def recover_initiated_operation(operation_id):
             try:
                 with connection.cursor() as cursor:
                     cursor.execute(
-                        """UPDATE reschedule_operations
-                           SET status='RECOVERY_REQUIRED',
-                               recovery_attempts=recovery_attempts+1,
-                               last_error=%s
-                           WHERE operation_id=%s AND status='INITIATED'""",
-                        ("A prior Step Functions execution is terminal while the operation remains INITIATED; manual reconciliation required.", operation_id),
+                        """
+                        UPDATE reschedule_operations
+                        SET status='MANUAL_REVIEW',
+                            recovery_attempts=recovery_attempts+1,
+                            last_error=%s,
+                            recovery_claim_token=NULL,
+                            recovery_claimed_until=NULL
+                        WHERE operation_id=%s AND status='INITIATED'
+                        """,
+                        ("Prior Step Functions execution is terminal while RDS remains INITIATED; manual reconciliation required.", operation_id),
                     )
                 connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
             finally:
                 connection.close()
-            return {"operation_id": operation_id, "status": "RECOVERY_REQUIRED"}
+            publish_metric_safely("RescheduleRecoveryManualReview")
+            return {"operation_id": operation_id, "status": "MANUAL_REVIEW"}
 
     connection = get_connection()
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                """UPDATE reschedule_operations
-                   SET step_functions_execution_arn=%s
-                   WHERE operation_id=%s AND status='INITIATED'
-                     AND (step_functions_execution_arn IS NULL OR step_functions_execution_arn='')""",
+                """
+                UPDATE reschedule_operations
+                SET step_functions_execution_arn=%s,
+                    recovery_claim_token=NULL, recovery_claimed_until=NULL
+                WHERE operation_id=%s AND status='INITIATED'
+                  AND (step_functions_execution_arn IS NULL OR step_functions_execution_arn='')
+                """,
                 (execution_arn, operation_id),
             )
         connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
     finally:
         connection.close()
     return {"operation_id": operation_id, "status": "EXECUTION_STARTED", "execution_arn": execution_arn}
 
-def recover_pending_operations():
-    """Recover stale sagas: compensate uncommitted target holds or resume forward."""
+
+def claim_pending_operations():
+    """Atomically claim stale operations so overlapping schedulers cannot claim the same row."""
+    connection = get_connection()
+    claimed = []
+    try:
+        with connection.cursor() as cursor:
+            # Each conditional UPDATE is atomic. Concurrent scheduler invocations
+            # serialize on the selected row; the second invocation sees the lease
+            # and moves on to the next eligible operation. This works without
+            # relying on MySQL 8's SKIP LOCKED syntax.
+            for _ in range(RECOVERY_BATCH_SIZE):
+                token = str(uuid.uuid4())
+                cursor.execute(
+                    """
+                    UPDATE reschedule_operations
+                    SET recovery_claim_token=%s,
+                        recovery_claimed_until=DATE_ADD(NOW(), INTERVAL %s SECOND),
+                        updated_at=updated_at
+                    WHERE status IN (
+                        'INITIATED','TARGET_RESERVED','COMPENSATING',
+                        'APPOINTMENT_UPDATED','RECOVERY_REQUIRED','ORIGINAL_SLOT_RELEASED'
+                    )
+                      AND updated_at < DATE_SUB(NOW(), INTERVAL %s MINUTE)
+                      AND (recovery_claimed_until IS NULL OR recovery_claimed_until < NOW())
+                    ORDER BY updated_at
+                    LIMIT 1
+                    """,
+                    (token, RECOVERY_LEASE_SECONDS, RECOVERY_STALE_MINUTES),
+                )
+                if cursor.rowcount != 1:
+                    break
+
+                cursor.execute(
+                    """
+                    SELECT operation_id, status
+                    FROM reschedule_operations
+                    WHERE recovery_claim_token=%s
+                    """,
+                    (token,),
+                )
+                item = cursor.fetchone()
+                if item:
+                    claimed.append({**item, "claim_token": token})
+
+        connection.commit()
+        return claimed
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def release_recovery_claim(operation_id, claim_token):
     connection = get_connection()
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT operation_id,status FROM reschedule_operations "
-                "WHERE status IN ('INITIATED','APPOINTMENT_UPDATED','RECOVERY_REQUIRED',"
-                "'ORIGINAL_SLOT_RELEASED','TARGET_RESERVED') "
-                "AND updated_at < DATE_SUB(NOW(), INTERVAL 10 MINUTE) "
-                "ORDER BY updated_at LIMIT 25"
+                """
+                UPDATE reschedule_operations
+                SET recovery_claim_token=NULL, recovery_claimed_until=NULL,
+                    updated_at=updated_at
+                WHERE operation_id=%s AND recovery_claim_token=%s
+                """,
+                (operation_id, claim_token),
             )
-            pending = cursor.fetchall()
         connection.commit()
+    except Exception:
+        connection.rollback()
+        logger.exception("Could not release recovery lease for %s; it will expire", operation_id)
+        raise
     finally:
         connection.close()
 
+
+def recover_pending_operations():
+    """Recover stale sagas in the correct direction, with single-worker DB leases."""
+    pending = claim_pending_operations()
     results = []
     for item in pending:
         operation_id = item["operation_id"]
+        claim_token = item["claim_token"]
         try:
-            if item["status"] == "INITIATED":
+            if _is_execution_running(operation_id):
+                release_recovery_claim(operation_id, claim_token)
+                results.append({"operation_id": operation_id, "status": "EXECUTION_STILL_RUNNING"})
+                continue
+
+            status = item["status"]
+            if status == "INITIATED":
                 outcome = recover_initiated_operation(operation_id)
-                results.append({"operation_id": operation_id, "status": outcome["status"]})
-                continue
-            if item["status"] == "TARGET_RESERVED":
+            elif status in ("TARGET_RESERVED", "COMPENSATING"):
                 outcome = compensate_target(operation_id)
-                results.append({"operation_id": operation_id, "status": outcome["status"]})
-                continue
-            release_original(operation_id)
-            complete_operation(operation_id)
-            results.append({"operation_id": operation_id, "status": "COMPLETED"})
+            elif status in ("APPOINTMENT_UPDATED", "RECOVERY_REQUIRED"):
+                release_original(operation_id)
+                outcome = complete_operation(operation_id)
+            elif status == "ORIGINAL_SLOT_RELEASED":
+                outcome = complete_operation(operation_id)
+            else:
+                raise RuntimeError(f"Unsupported recovery status {status}")
+
+            release_recovery_claim(operation_id, claim_token)
+            results.append({"operation_id": operation_id, "status": outcome.get("status", "RECOVERED")})
         except Exception as exc:
             logger.exception("Reschedule recovery failed for %s", operation_id)
-            mark_recovery_required(operation_id, str(exc))
-            results.append({"operation_id": operation_id, "status": "RECOVERY_REQUIRED"})
+            try:
+                failure = record_recovery_failure(operation_id, str(exc), claim_token=claim_token)
+                results.append({
+                    "operation_id": operation_id,
+                    "status": failure["status"],
+                    "recovery_attempts": failure.get("recovery_attempts"),
+                })
+            except Exception:
+                # If RDS is down, the lease remains until expiry and can be retried.
+                logger.exception("Could not persist recovery failure for %s; lease will expire", operation_id)
+                results.append({"operation_id": operation_id, "status": "RECOVERY_FAILURE_NOT_RECORDED"})
     return results
-
 
 def handler(event, context):
     operation_id = event.get("operation_id")
@@ -794,6 +959,12 @@ def handler(event, context):
         return mark_recovery_required(
             operation_id,
             event.get("error", "Original slot release failed"),
+        )
+
+    if action == "record_recovery_failure":
+        return record_recovery_failure(
+            operation_id,
+            event.get("error", "Reschedule compensation failed"),
         )
 
     if action not in actions:

@@ -144,7 +144,9 @@ def test_reschedule_recovery_restarts_stale_initiated_operations():
     worker = read("src/appointments/reschedule_worker/app.py")
     template = read("cloudformation/appointments.yaml")
     assert "def recover_initiated_operation" in worker
-    assert "'INITIATED','APPOINTMENT_UPDATED'" in worker
+    assert "'INITIATED'" in worker
+    assert "'APPOINTMENT_UPDATED'" in worker
+    assert "def claim_pending_operations" in worker
     assert "states:StartExecution" in template
     assert "states:DescribeExecution" in template
 
