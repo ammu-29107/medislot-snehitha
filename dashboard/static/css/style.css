@@ -3064,3 +3064,397 @@ input:disabled {
 .appointment-cancel-quote small { color: var(--muted); line-height: 1.5; }
 
 .ms-attendance-note { display: inline-block; margin: 8px 0 0; color: var(--muted); font-size: .78rem; }
+
+/* M6 patient reschedule workflow */
+.form-span-2 { grid-column: 1 / -1; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88rem; }
+.success-note, .warning-note { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; line-height: 1.55; }
+.success-note { border-color: color-mix(in srgb, #16834a 45%, var(--border)); background: color-mix(in srgb, #16834a 8%, var(--surface)); }
+.warning-note { border-color: color-mix(in srgb, #b7791f 55%, var(--border)); background: color-mix(in srgb, #b7791f 9%, var(--surface)); }
+
+
+/* Patient appointment history, detail and reschedule improvements */
+.table-subtext {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.45;
+    max-width: 260px;
+}
+.appointment-actions-cell {
+    min-width: 170px;
+    vertical-align: top;
+}
+.appointment-actions-cell .appointment-cancel-quote {
+    margin: 8px 0;
+    max-width: 230px;
+}
+.appointment-detail-panel {
+    padding: 28px;
+}
+.appointment-detail-sections {
+    display: grid;
+    gap: 18px;
+}
+.detail-section {
+    padding: 20px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: #fbfcfd;
+}
+.detail-section h4 {
+    margin: 0 0 16px;
+    color: var(--navy);
+    font-size: 14px;
+}
+.appointment-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 22px;
+    margin: 0;
+}
+.appointment-detail-grid > div {
+    min-width: 0;
+}
+.appointment-detail-grid dt {
+    margin-bottom: 5px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .35px;
+    text-transform: uppercase;
+}
+.appointment-detail-grid dd {
+    margin: 0;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px !important;
+}
+.reschedule-history-list {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    padding-left: 20px;
+}
+.reschedule-history-list li {
+    padding-left: 5px;
+    line-height: 1.55;
+}
+.reschedule-history-list li strong,
+.reschedule-history-list li span,
+.reschedule-history-list li small {
+    display: block;
+}
+.reschedule-history-list li span {
+    margin-top: 3px;
+    font-size: 13px;
+}
+.reschedule-history-list li small {
+    margin-top: 3px;
+    color: var(--muted);
+    font-size: 11px;
+}
+.field-label {
+    margin-bottom: 12px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+}
+.reschedule-slot-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+.reschedule-slot-option {
+    display: block;
+    cursor: pointer;
+}
+.reschedule-slot-option input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+.reschedule-slot-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    height: 100%;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: #fff;
+    transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+}
+.reschedule-slot-card strong {
+    color: var(--navy);
+    font-size: 14px;
+}
+.reschedule-slot-card > span {
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.5;
+}
+.reschedule-slot-card small {
+    color: var(--muted);
+    font-size: 11px;
+}
+.reschedule-slot-card .reschedule-slot-meta {
+    margin-top: 4px;
+    color: var(--teal-dark);
+    font-weight: 700;
+}
+.reschedule-slot-option input:checked + .reschedule-slot-card {
+    border-color: var(--teal);
+    background: #f0fbf9;
+    box-shadow: 0 0 0 2px rgba(21, 155, 145, .13);
+}
+.reschedule-slot-option:focus-within .reschedule-slot-card {
+    outline: 2px solid var(--teal);
+    outline-offset: 2px;
+}
+.waitlist-offer-alert {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0 0 18px;
+    padding: 15px 17px;
+    border: 1px solid #e9c66a;
+    border-radius: 10px;
+    background: #fff9e9;
+    color: #684d13;
+    font-size: 13px;
+    line-height: 1.5;
+}
+@media (max-width: 900px) {
+    .reschedule-slot-grid {
+        grid-template-columns: 1fr;
+    }
+}
+@media (max-width: 640px) {
+    .appointment-detail-panel {
+        padding: 16px;
+    }
+    .detail-section {
+        padding: 15px;
+    }
+    .appointment-detail-grid {
+        grid-template-columns: 1fr;
+        gap: 13px;
+    }
+    .appointment-actions-cell {
+        min-width: 145px;
+    }
+}
+
+
+.waitlist-offer-popover {
+    position: fixed;
+    z-index: 30;
+    top: 96px;
+    right: 28px;
+    width: min(390px, calc(100vw - 32px));
+    padding: 22px;
+    border: 1px solid #e4c46f;
+    border-radius: 14px;
+    background: #fffdf7;
+    box-shadow: 0 18px 55px rgba(20, 43, 69, .18);
+    color: var(--text);
+}
+.waitlist-offer-popover h3 {
+    margin: 8px 24px 8px 0;
+    color: var(--navy);
+    font-size: 17px;
+}
+.waitlist-offer-popover p {
+    margin-top: 5px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+.waitlist-offer-popover .waitlist-offer-expiry {
+    margin-top: 10px;
+    color: #805c10;
+    font-weight: 700;
+}
+.waitlist-popover-close {
+    position: absolute;
+    top: 9px;
+    right: 12px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 24px;
+    cursor: pointer;
+}
+.waitlist-popover-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+}
+.reschedule-slot-option {
+    position: relative;
+}
+
+
+/* Compact date-filtered patient rescheduling */
+.reschedule-picker { margin-top: 8px; }
+.reschedule-picker-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:14px; }
+.reschedule-picker-heading .field-label { margin:0 0 4px; }
+.reschedule-picker-heading .muted { margin:0; font-size:12px; }
+.reschedule-slot-count { flex:0 0 auto; padding:6px 10px; border-radius:999px; background:var(--surface-soft, #f1f5f7); color:var(--teal-dark); font-size:12px; font-weight:700; }
+.reschedule-date-filters { display:flex; align-items:flex-end; flex-wrap:wrap; gap:12px; margin:0 0 16px; padding:14px; border:1px solid var(--border); border-radius:12px; background:var(--surface-soft, #f8fafb); }
+.reschedule-date-filters label { display:grid; gap:5px; min-width:180px; color:var(--muted); font-size:11px; font-weight:700; }
+.reschedule-date-filters input { min-height:40px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface, #fff); color:var(--text); font:inherit; }
+.reschedule-date-filters .btn { min-height:40px; }
+.reschedule-slot-option[hidden] { display:none !important; }
+.reschedule-no-filter-results { margin:12px 0; padding:16px; border:1px dashed var(--border); border-radius:10px; color:var(--muted); text-align:center; }
+.reschedule-submit-panel { display:grid; gap:12px; margin-top:4px; padding:18px; border:1px solid var(--border); border-radius:12px; background:var(--surface-soft, #f8fafb); }
+.reschedule-selected-slot { color:var(--muted); font-size:13px; font-weight:600; }
+.reschedule-selected-slot.has-selection { color:var(--teal-dark); }
+.reschedule-reason-field { display:grid; gap:7px; color:var(--text); font-size:12px; font-weight:700; }
+.reschedule-reason-field > span { display:inline; color:var(--muted); font-weight:400; }
+.reschedule-reason-field textarea { width:100%; min-height:76px; resize:vertical; padding:11px 12px; border:1px solid var(--border); border-radius:9px; background:var(--surface, #fff); color:var(--text); font:inherit; line-height:1.5; }
+.reschedule-reason-field textarea:focus, .reschedule-date-filters input:focus { outline:2px solid color-mix(in srgb, var(--teal) 55%, transparent); outline-offset:1px; border-color:var(--teal); }
+.reschedule-submit-panel .btn { justify-self:start; min-width:220px; }
+@media (max-width:640px) { .reschedule-picker-heading { align-items:flex-start; flex-direction:column; } .reschedule-date-filters { align-items:stretch; } .reschedule-date-filters label { min-width:100%; } .reschedule-date-filters .btn, .reschedule-submit-panel .btn { width:100%; } }
+
+
+/* Compact patient booking state and slot lifecycle labels. */
+.slot-booked-state,
+.slot-lifecycle-state {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.7rem 0.75rem;
+    margin-top: 0.65rem;
+    border: 1px solid #b9e5d9;
+    border-radius: 10px;
+    background: #effaf6;
+    color: #145b4b;
+}
+
+.slot-booked-state-icon {
+    display: inline-flex;
+    flex: 0 0 1.35rem;
+    width: 1.35rem;
+    height: 1.35rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: #159b83;
+    color: #fff;
+    font-size: 0.85rem;
+    font-weight: 700;
+}
+
+.slot-booked-state strong,
+.slot-lifecycle-state strong {
+    display: block;
+    font-size: 0.88rem;
+    line-height: 1.25;
+}
+
+.slot-booked-state small,
+.slot-lifecycle-state small {
+    display: block;
+    margin-top: 0.2rem;
+    color: #526b65;
+    font-size: 0.76rem;
+    line-height: 1.35;
+}
+
+.slot-state-blocked {
+    border-color: #f0d69a;
+    background: #fff8e8;
+    color: #805b13;
+}
+
+.slot-state-passed {
+    border-color: #d8dee8;
+    background: #f3f5f8;
+    color: #526071;
+}
+
+.slot-state-cancelled {
+    border-color: #efc2c2;
+    background: #fff1f1;
+    color: #963838;
+}
+
+.slot-state-completed {
+    border-color: #c9d7f2;
+    background: #f1f5ff;
+    color: #344f83;
+}
+
+/* Notifications inbox */
+.notifications-page { max-width: 1320px; margin: 0 auto; }
+.notifications-intro { display:flex; align-items:center; justify-content:space-between; gap:24px; margin:2px 0 26px; }
+.notifications-intro h1 { margin:8px 0 7px; color:var(--text); font-size:27px; letter-spacing:-.6px; }
+.notifications-intro p, .notifications-panel-header p { color:var(--muted); font-size:12px; line-height:1.65; }
+.notifications-summary { display:flex; align-items:center; gap:13px; min-width:205px; padding:16px 19px; border:1px solid var(--border); border-radius:14px; background:var(--white); box-shadow:var(--shadow); }
+.notifications-summary-icon { width:42px; height:42px; display:grid; place-items:center; flex:0 0 auto; border-radius:12px; background:#e8f7f5; color:#128b82; font-size:22px; }
+.notifications-summary strong, .notifications-summary span { display:block; }
+.notifications-summary strong { color:var(--text); font-size:23px; line-height:1.1; }
+.notifications-summary span { margin-top:4px; color:var(--muted); font-size:11px; }
+.notifications-panel { overflow:hidden; border:1px solid var(--border); border-radius:16px; background:var(--white); box-shadow:var(--shadow); }
+.notifications-panel-header { display:flex; align-items:center; justify-content:space-between; gap:18px; padding:22px 24px; border-bottom:1px solid var(--border); }
+.notifications-panel-header h2 { margin-bottom:4px; color:var(--text); font-size:16px; }
+.notifications-filters { display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:4px; border:1px solid var(--border); border-radius:11px; background:var(--background); }
+.notification-filter { display:inline-flex; align-items:center; gap:6px; padding:8px 11px; border:0; border-radius:8px; background:transparent; color:var(--muted); font-size:11px; font-weight:700; cursor:pointer; }
+.notification-filter span { min-width:18px; padding:2px 5px; border-radius:20px; background:rgba(128,145,160,.13); text-align:center; font-size:10px; }
+.notification-filter.is-active { background:var(--white); color:var(--teal-dark); box-shadow:0 1px 4px rgba(20,43,69,.10); }
+.notifications-list { padding:0 24px; }
+.notification-item { position:relative; display:grid; grid-template-columns:44px minmax(0,1fr) auto; align-items:start; gap:15px; padding:21px 0; border-bottom:1px solid var(--border); }
+.notification-item:last-child { border-bottom:0; }
+.notification-item.is-unread { margin:0 -12px; padding-right:12px; padding-left:12px; background:linear-gradient(90deg,rgba(21,155,145,.075),rgba(21,155,145,.018)); }
+.notification-symbol { width:42px; height:42px; display:grid; place-items:center; border:1px solid var(--border); border-radius:12px; background:var(--background); color:var(--teal-dark); font-size:19px; font-weight:700; }
+.notification-copy { min-width:0; }
+.notification-title-row { display:flex; align-items:center; flex-wrap:wrap; gap:9px; }
+.notification-title-row h3 { color:var(--text); font-size:13px; font-weight:700; line-height:1.45; }
+.notification-new-label { display:inline-flex; align-items:center; gap:5px; color:var(--teal-dark); font-size:9px; font-weight:800; text-transform:uppercase; letter-spacing:.45px; }
+.notification-new-label span { width:6px; height:6px; border-radius:50%; background:var(--teal); }
+.notification-copy > p { margin-top:6px; color:var(--muted); font-size:12px; line-height:1.65; overflow-wrap:anywhere; }
+.notification-meta { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:10px; color:var(--muted); font-size:10px; }
+.notification-read-label, .notification-unread-label { padding-left:9px; border-left:1px solid var(--border); }
+.notification-unread-label { color:var(--teal-dark); font-weight:700; }
+.notification-action { align-self:center; }
+.notification-read-button { padding:8px 11px; border:1px solid var(--border); border-radius:8px; background:var(--white); color:var(--text); font-size:10px; font-weight:700; cursor:pointer; transition:background .15s ease,border-color .15s ease; }
+.notification-read-button:hover { border-color:var(--teal); background:var(--background); }
+.notification-check { align-self:center; width:28px; height:28px; display:grid; place-items:center; border-radius:50%; background:var(--background); color:var(--muted); font-size:13px; }
+.notifications-empty-state { display:flex; min-height:300px; flex-direction:column; align-items:center; justify-content:center; padding:38px 24px; text-align:center; }
+.notifications-empty-icon { width:58px; height:58px; display:grid; place-items:center; margin-bottom:16px; border-radius:18px; background:#e8f7f5; color:#128b82; font-size:27px; }
+.notifications-empty-state h3 { margin-bottom:7px; color:var(--text); font-size:15px; }
+.notifications-empty-state p { max-width:340px; color:var(--muted); font-size:12px; line-height:1.7; }
+.notifications-no-filter-results { padding:28px; color:var(--muted); text-align:center; font-size:12px; }
+.notifications-mark-all { white-space:nowrap; }
+:root[data-theme="dark"] .notifications-summary-icon,
+:root[data-theme="dark"] .notifications-empty-icon { background:rgba(53,185,174,.13); color:#63d6cc; }
+:root[data-theme="dark"] .notification-item.is-unread { background:linear-gradient(90deg,rgba(53,185,174,.12),rgba(53,185,174,.035)); }
+:root[data-theme="dark"] .notification-filter.is-active { background:var(--surface-soft); box-shadow:none; }
+:root[data-theme="dark"] .notification-read-button { background:var(--surface-soft); color:var(--text); }
+@media (max-width:760px) {
+  .notifications-intro { align-items:flex-start; flex-direction:column; }
+  .notifications-summary { width:100%; }
+  .notifications-panel-header { align-items:flex-start; flex-direction:column; padding:18px; }
+  .notifications-list { padding:0 18px; }
+  .notification-item { grid-template-columns:38px minmax(0,1fr); gap:12px; }
+  .notification-symbol { width:38px; height:38px; }
+  .notification-action, .notification-check { grid-column:2; justify-self:start; }
+  .notification-action { margin-top:0; }
+}
+@media (max-width:480px) {
+  .notifications-intro h1 { font-size:23px; }
+  .notifications-filters { width:100%; }
+  .notification-filter { flex:1; justify-content:center; padding:8px 6px; }
+  .notifications-mark-all { padding:8px 10px; font-size:10px; }
+}

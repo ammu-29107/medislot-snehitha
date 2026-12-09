@@ -4,7 +4,7 @@
 
 MediSlot is a doctor appointment booking and management platform. Patients discover doctors, view availability, book and manage appointments, join waitlists, and register for health camps. Doctors manage profiles, weekly availability, blackout dates, appointments, and slot cancellations.
 
-This document describes the intended architecture before implementation.
+This document describes the implemented architecture and the boundaries that new changes must preserve.
 
 ## 2. Roles
 
@@ -32,14 +32,27 @@ There is no admin application role in this design. Hospitals are preconfigured r
 - AWS Step Functions coordinates multi-step rescheduling and other workflows that require explicit compensation/recovery.
 - Amazon EventBridge distributes domain events.
 - Amazon SQS provides durable buffering between event routing and asynchronous consumers.
-- AWS Lambda consumers process reminders, waitlist progression, notifications, and other event-driven work.
-- Amazon SNS is the planned notification fan-out mechanism. This design does not assume a configured email or SMS delivery gateway.
+- Focused Lambda consumers process appointment maintenance (waitlist promotion/expiry and no-show evaluation) and notification delivery/reminder generation.
+- Amazon SES v2 sends customized transactional email to patients and doctors. RDS stores role-scoped dashboard notifications and read/unread state.
 
 ### Operations
 - Amazon CloudWatch provides logs, metrics, alarms, and operational visibility.
 - AWS CloudFormation defines infrastructure.
 - GitHub Actions validates and deploys CloudFormation stacks using GitHub OIDC federation rather than long-lived AWS access keys.
 - AWS X-Ray is not included in the planned architecture.
+
+## 4. Runtime Lambda responsibilities
+
+| Lambda | Responsibility |
+|---|---|
+| `appointments` | Authenticated HTTP appointment, cancellation, reschedule-request and waitlist APIs |
+| `reschedule-worker` | Step Functions saga steps, compensation and recovery |
+| `appointment-maintenance` | Event-driven FIFO waitlist promotion; scheduled offer expiry and no-show evaluation |
+| `appointment-notifications` | SQS notification consumption, SES email delivery, RDS dashboard notifications, dispatch deduplication and scheduled reminder-event generation |
+| `outbox-publisher` | Publish committed MySQL domain outbox rows to EventBridge |
+| `inventory-projector` | Apply versioned MySQL slot-inventory outbox rows to the DynamoDB projection |
+
+Milestone numbers are delivery phases, not runtime service boundaries. Lambda names should describe business capabilities rather than milestone numbers.
 
 ## 4. Data ownership
 
@@ -51,7 +64,7 @@ There is no admin application role in this design. Hospitals are preconfigured r
 | Reschedule operation history | RDS MySQL |
 | Materialised appointment slot inventory and capacity counters (current Milestone 4 implementation) | RDS MySQL `slots` table |
 | Idempotency records | DynamoDB |
-| Waitlist operational queue and time-limited offers/holds | DynamoDB, with durable business records in RDS where required |
+| Waitlist entries, offers, FIFO order and capacity holds | RDS MySQL (`waitlist_entries`, `waitlist_offers`, `slots`) |
 | Login session state and refresh-token hash | DynamoDB `SessionsTable` |
 | Notification dispatch/idempotency state | DynamoDB |
 
@@ -63,8 +76,8 @@ Current implementation decision: the doctor slot materialiser writes generated s
 2. The authorizer validates the JWT and confirms that its `session_id` refers to an active session.
 3. The relevant Lambda validates the request and role.
 4. The service reads the appointment/slot information from the appropriate data store.
-5. A DynamoDB conditional write reserves capacity so concurrent requests cannot exceed slot capacity.
-6. The appointment is recorded in RDS.
+5. A MySQL transaction locks the slot row and reserves capacity, including any active waitlist hold, so concurrent requests cannot exceed capacity.
+6. The appointment and transactional outbox event are recorded in RDS in the same transaction.
 7. A domain event is published for downstream processing.
 8. Asynchronous consumers handle waitlist progression, reminders, and notification dispatch.
 
@@ -72,7 +85,7 @@ The implementation must use idempotency and recovery mechanisms so retries do no
 
 ## 6. Slot and capacity model
 
-Weekly doctor availability patterns and blackout dates are maintained in RDS. A scheduled process materialises a rolling 30-day window of appointment slots in DynamoDB. A daily process advances the window by one day and must be idempotent.
+Weekly doctor availability patterns, blackout dates and generated appointment slots are maintained in RDS. The slot materialiser writes the rolling 30-day window to the MySQL `slots` table. `SlotInventoryTable` in DynamoDB is only an asynchronous, versioned projection.
 
 Consultation types:
 - Quick: 15 minutes, capacity 1.

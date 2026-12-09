@@ -285,6 +285,7 @@ CREATE TABLE IF NOT EXISTS slots (
         'OPEN',
         'BLOCKED',
         'CANCELLED',
+        'PASSED',
         'COMPLETED'
     ) NOT NULL DEFAULT 'OPEN',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -383,7 +384,6 @@ CREATE TABLE IF NOT EXISTS appointments (
     consultation_fee_snapshot DECIMAL(10,2) NOT NULL,
     status ENUM(
         'CONFIRMED',
-        'CHECKED_IN',
         'COMPLETED',
         'CANCELLED_BY_PATIENT',
         'CANCELLED_BY_DOCTOR',
@@ -488,7 +488,8 @@ CREATE TABLE IF NOT EXISTS waitlist_entries (
         'OFFERED',
         'BOOKED',
         'CANCELLED',
-        'EXPIRED'
+        'EXPIRED',
+        'DECLINED'
     ) NOT NULL DEFAULT 'WAITING',
     joined_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     cancelled_at TIMESTAMP NULL,
@@ -515,6 +516,7 @@ CREATE TABLE IF NOT EXISTS waitlist_entries (
 CREATE TABLE IF NOT EXISTS waitlist_offers (
     offer_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     waitlist_entry_id BIGINT UNSIGNED NOT NULL,
+    appointment_id BIGINT UNSIGNED NULL,
     status ENUM(
         'PENDING',
         'ACCEPTED',
@@ -588,4 +590,104 @@ CREATE TABLE IF NOT EXISTS outbox_events (
     UNIQUE KEY uq_outbox_event_uuid (event_uuid),
     KEY idx_outbox_dispatch (status, next_attempt_at),
     KEY idx_outbox_aggregate (aggregate_type, aggregate_id)
+) ENGINE=InnoDB;
+
+
+-- 17. RESCHEDULE OPERATIONS
+-- Durable state for the reschedule saga.
+-- Successful reschedules are separately recorded in appointment_reschedule_history.
+CREATE TABLE IF NOT EXISTS reschedule_operations (
+    operation_id CHAR(36) NOT NULL,
+    appointment_id BIGINT UNSIGNED NOT NULL,
+    patient_id BIGINT UNSIGNED NOT NULL,
+    original_slot_id BIGINT UNSIGNED NOT NULL,
+    target_slot_id BIGINT UNSIGNED NOT NULL,
+
+    idempotency_key VARCHAR(128) NOT NULL,
+    request_hash CHAR(64) NOT NULL,
+    reason VARCHAR(500) NOT NULL,
+
+    status ENUM(
+        'INITIATED',
+        'TARGET_RESERVED',
+        'APPOINTMENT_UPDATED',
+        'ORIGINAL_SLOT_RELEASED',
+        'COMPENSATING',
+        'RECOVERY_REQUIRED',
+        'COMPLETED',
+        'FAILED',
+        'MANUAL_REVIEW'
+    ) NOT NULL DEFAULT 'INITIATED',
+
+    step_functions_execution_arn VARCHAR(512) NULL,
+
+    target_reserved_at DATETIME NULL,
+    appointment_updated_at DATETIME NULL,
+    original_slot_released_at DATETIME NULL,
+    completed_at DATETIME NULL,
+
+    compensation_attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    recovery_attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    last_error TEXT NULL,
+    recovery_claim_token CHAR(36) NULL,
+    recovery_claimed_until DATETIME NULL,
+
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (operation_id),
+
+    UNIQUE KEY uq_reschedule_patient_idempotency (
+        patient_id,
+        idempotency_key
+    ),
+
+    KEY idx_reschedule_appointment (appointment_id, created_at),
+    KEY idx_reschedule_status_updated (status, updated_at),
+    KEY idx_reschedule_recovery_claim (status, updated_at, recovery_claimed_until),
+
+    CONSTRAINT fk_reschedule_operation_appointment
+        FOREIGN KEY (appointment_id)
+        REFERENCES appointments (appointment_id)
+        ON UPDATE CASCADE
+        ON DELETE RESTRICT,
+
+    CONSTRAINT fk_reschedule_operation_patient
+        FOREIGN KEY (patient_id)
+        REFERENCES patients (patient_id)
+        ON UPDATE CASCADE
+        ON DELETE RESTRICT,
+
+    CONSTRAINT fk_reschedule_original_slot
+        FOREIGN KEY (original_slot_id)
+        REFERENCES slots (slot_id)
+        ON UPDATE CASCADE
+        ON DELETE RESTRICT,
+
+    CONSTRAINT fk_reschedule_target_slot
+        FOREIGN KEY (target_slot_id)
+        REFERENCES slots (slot_id)
+        ON UPDATE CASCADE
+        ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+
+-- 19. USER DASHBOARD NOTIFICATIONS
+-- One row per user/event dispatch; event delivery remains independent of booking transactions.
+CREATE TABLE IF NOT EXISTS user_notifications (
+    notification_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    dispatch_key VARCHAR(255) NOT NULL,
+    user_role ENUM('PATIENT','DOCTOR') NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    event_type VARCHAR(80) NOT NULL,
+    title VARCHAR(160) NOT NULL,
+    message VARCHAR(500) NOT NULL,
+    payload_json JSON NULL,
+    is_read TINYINT(1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    read_at DATETIME NULL,
+    PRIMARY KEY (notification_id),
+    UNIQUE KEY uq_user_notifications_dispatch (dispatch_key),
+    KEY idx_user_notifications_inbox (user_role,user_id,is_read,created_at)
 ) ENGINE=InnoDB;

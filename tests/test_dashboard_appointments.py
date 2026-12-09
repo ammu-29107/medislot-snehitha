@@ -140,18 +140,18 @@ def test_patient_appointment_list_shows_refund_estimate_without_booking_referenc
     assert b"MS-INTERNAL-ONLY" not in response.data
 
 
-def test_doctor_check_in_route_calls_appointment_api(monkeypatch):
+def test_doctor_no_show_route_calls_appointment_api(monkeypatch):
     calls = []
     monkeypatch.setattr(
         dashboard_module, "call_doctor_api",
         lambda method, path, **kwargs: (calls.append((method, path, kwargs)) or ({}, 200)),
     )
     response = _client("DOCTOR").post(
-        "/doctor/appointments/42/check-in",
+        "/doctor/appointments/42/no-show",
         data={"csrf_token": "csrf-test-token", "schedule_date": "2026-11-25", "calendar_view": "day"},
     )
     assert response.status_code == 302
-    assert calls[0][0:2] == ("POST", "/appointments/42/check-in")
+    assert calls[0][0:2] == ("POST", "/appointments/42/no-show")
 
 
 def test_doctor_complete_route_calls_appointment_api(monkeypatch):
@@ -166,3 +166,55 @@ def test_doctor_complete_route_calls_appointment_api(monkeypatch):
     )
     assert response.status_code == 302
     assert calls[0][0:2] == ("POST", "/appointments/42/complete")
+
+
+def test_patient_appointment_detail_loads_eligible_reschedule_slots(monkeypatch):
+    calls = []
+
+    def fake_call(method, path, **kwargs):
+        calls.append((method, path))
+        if path.endswith("/reschedule-slots"):
+            return ({"slots": [{
+                "slot_id": 91,
+                "start_at": "2026-12-10T10:00:00",
+                "end_at": "2026-12-10T10:30:00",
+                "free_seats": 1,
+                "consultation_fee": "500.00",
+            }]}, 200)
+        return ({"appointment": {
+            "appointment_id": 12,
+            "doctor_name": "Test Doctor",
+            "booking_reference": "MS-TEST",
+            "start_at": "2026-11-25T10:00:00+05:30",
+            "status": "CONFIRMED",
+            "consultation_fee": "500.00",
+        }}, 200)
+
+    monkeypatch.setattr(dashboard_module, "call_doctor_api", fake_call)
+    response = _client("PATIENT").get("/patient/appointments/12")
+    assert response.status_code == 200
+    assert b"Choose your new appointment slot" in response.data
+    assert b'value="91"' in response.data
+    assert any(path.endswith("/reschedule-slots") for _, path in calls)
+
+
+def test_patient_reschedule_operation_status_page(monkeypatch):
+    operation_id = "00000000-0000-0000-0000-000000000001"
+    monkeypatch.setattr(
+        dashboard_module,
+        "call_doctor_api",
+        lambda method, path, **kwargs: ({"operation": {
+            "operation_id": operation_id,
+            "appointment_id": 12,
+            "original_slot_id": 40,
+            "target_slot_id": 91,
+            "status": "COMPLETED",
+            "target_reserved_at": "2026-11-30T10:00:00",
+            "appointment_updated_at": "2026-11-30T10:01:00",
+            "original_slot_released_at": "2026-11-30T10:02:00",
+            "completed_at": "2026-11-30T10:03:00",
+        }}, 200),
+    )
+    response = _client("PATIENT").get(f"/patient/reschedule-operations/{operation_id}")
+    assert response.status_code == 200
+    assert b"rescheduled successfully" in response.data

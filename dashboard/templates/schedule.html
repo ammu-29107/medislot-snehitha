@@ -21,7 +21,6 @@
                     <div class="ms-appointment-info">
                         <strong>{{ appointment.booking_reference }}</strong>
                         <span>{{ appointment.status|replace('_', ' ')|title }}</span>
-                        {% if appointment.checked_in_at %}<span>Arrived: {{ appointment.checked_in_at|ist_datetime }}</span>{% endif %}
                         {% if appointment.completed_at %}<span>Completed: {{ appointment.completed_at|ist_datetime }}</span>{% endif %}
                         {% if appointment.patient.phone_number %}
                             <span>{{ appointment.patient.phone_number }}</span>
@@ -37,21 +36,21 @@
         <div class="ms-event-empty">No confirmed appointment</div>
     {% endif %}
     {% for appointment in slot.appointments %}
-        {% if appointment.status == 'CONFIRMED' and appointment.can_check_in %}
-            <form method="POST" action="{{ url_for('doctor_check_in_appointment', appointment_id=appointment.appointment_id) }}" class="ms-attendance-action">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="schedule_date" value="{{ selected_date }}">
-                <input type="hidden" name="calendar_view" value="{{ calendar_view }}">
-                <button class="btn btn-secondary btn-small" type="submit">Mark arrived</button>
-            </form>
-        {% elif appointment.status == 'CONFIRMED' %}
-            <span class="ms-attendance-note">Check-in opens 2 hours before the slot</span>
-        {% elif appointment.status == 'CHECKED_IN' %}
+        {% if appointment.status == 'CONFIRMED' and appointment.can_complete %}
             <form method="POST" action="{{ url_for('doctor_complete_appointment', appointment_id=appointment.appointment_id) }}" class="ms-attendance-action" onsubmit="return confirm('Mark this consultation as completed?');">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="schedule_date" value="{{ selected_date }}">
                 <input type="hidden" name="calendar_view" value="{{ calendar_view }}">
-                <button class="btn btn-primary btn-small" type="submit">Complete consultation</button>
+                <button class="btn btn-primary btn-small" type="submit">Mark completed</button>
+            </form>
+        {% endif %}
+        {% if appointment.status == 'CONFIRMED' and appointment.can_mark_no_show %}
+            <p class="ms-attendance-note">Appointment time has ended. Patient has not been marked as attended.</p>
+            <form method="POST" action="{{ url_for('doctor_mark_no_show_appointment', appointment_id=appointment.appointment_id) }}" class="ms-attendance-action" onsubmit="return confirm('Confirm that the patient did not attend and mark this appointment NO_SHOW?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="schedule_date" value="{{ selected_date }}">
+                <input type="hidden" name="calendar_view" value="{{ calendar_view }}">
+                <button class="btn btn-danger btn-small" type="submit">Mark no-show</button>
             </form>
         {% endif %}
     {% endfor %}
@@ -83,7 +82,7 @@
                 <div>
                     <p class="eyebrow">APPOINTMENT MANAGEMENT</p>
                     <h1>Calendar</h1>
-                    <p class="muted">Mark patients as arrived from 2 hours before their slot. Confirmed appointments without check-in become NO SHOW 15 minutes after the slot ends.</p>
+                    <p class="muted">Mark the consultation COMPLETED when the patient attends. After the slot ends, the doctor can mark a non-attending patient NO_SHOW; the system marks any still-CONFIRMED appointment NO_SHOW 30 minutes after the slot ends.</p>
                 </div>
                 <a class="btn btn-secondary" href="{{ url_for('availability') }}">Manage availability →</a>
             </div>

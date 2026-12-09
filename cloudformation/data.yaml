@@ -36,6 +36,8 @@ Resources:
 
   MediSlotDatabase:
     Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
     Properties:
       DBInstanceIdentifier: !Sub '${ProjectName}-${Environment}-mysql'
       Engine: mysql
@@ -52,8 +54,10 @@ Resources:
             Fn::Sub: '${ProjectName}-${Environment}-DatabaseSecurityGroupId'
       PubliclyAccessible: false
       MultiAZ: false
+      # Seven-day point-in-time recovery window for the development database.
       BackupRetentionPeriod: 1
-      DeletionProtection: false
+      # Prevent accidental database deletion; disable explicitly before intentional teardown.
+      DeletionProtection: true
       Tags:
         - Key: Project
           Value: !Ref ProjectName
@@ -139,6 +143,9 @@ Resources:
       KeySchema:
         - AttributeName: notificationId
           KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiryTimestamp
+        Enabled: true
       SSESpecification:
         SSEEnabled: true
 

@@ -32,6 +32,18 @@
         </a>
 
         <a
+            href="{{ url_for('patient_waitlists') }}"
+            class="nav-link{% if active_page == 'patient_waitlists' %} active{% endif %}"
+        >
+            <span class="nav-icon">◷</span>
+            <span>My Waitlists</span>
+        </a>
+
+        <a href="{{ url_for('notifications') }}" class="nav-link{% if active_page == 'notifications' %} active{% endif %}">
+            <span class="nav-icon">♢</span><span>Notifications</span>
+        </a>
+
+        <a
             href="{{ url_for('patient_appointments') }}"
             class="nav-link{% if active_page == 'patient_appointments' %} active{% endif %}"
         >

@@ -72,7 +72,10 @@
                             <thead>
                                 <tr>
                                     <th>Doctor</th>
-                                    <th>Date & Time</th>
+                                    <th>Consultation</th>
+                                    <th>Date &amp; Time</th>
+                                    <th>Duration</th>
+                                    <th>Fee</th>
                                     <th>Status</th>
                                     <th>Actions</th>
                                 </tr>
@@ -88,8 +91,17 @@
                                     </td>
 
                                     <td>
-                                        {{ appointment.start_at|ist_datetime if appointment.start_at else appointment.appointment_date|default('Not available') }}
+                                        <strong>{{ appointment.consultation_type|default('Consultation') }}</strong>
+                                        {% if appointment.consultation_description %}<small class="table-subtext">{{ appointment.consultation_description }}</small>{% endif %}
                                     </td>
+
+                                    <td>
+                                        <strong>{{ appointment.start_at|ist_datetime if appointment.start_at else appointment.appointment_date|default('Not available') }}</strong>
+                                        {% if appointment.end_at %}<small class="table-subtext">Ends {{ appointment.end_at|ist_datetime }}</small>{% endif %}
+                                    </td>
+
+                                    <td>{{ appointment.duration_minutes|default('—') }}{% if appointment.duration_minutes %} min{% endif %}</td>
+                                    <td>₹{{ appointment.consultation_fee|default('0.00') }}</td>
 
                                     <td>
                                         <span class="status-badge status-neutral">

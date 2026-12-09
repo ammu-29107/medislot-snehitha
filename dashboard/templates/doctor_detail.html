@@ -270,7 +270,7 @@
 
                                         <div class="slot-period-heading">
                                             <h4>{{ period.name }}</h4>
-                                            <span>{{ period.slots|length }} available</span>
+                                            <span>{{ period.slots|length }} slots listed</span>
                                         </div>
 
                                         <div class="slot-period-grid">
@@ -292,16 +292,51 @@
                                                         · ₹{{ '%.2f'|format(slot.consultation_fee|float) }}
                                                     </span>
 
-                                                    <span class="slot-availability-capacity">
-                                                        {{ slot.remaining_seats }}
-                                                        {% if slot.remaining_seats|int == 1 %}
-                                                            seat remaining
-                                                        {% else %}
-                                                            seats remaining
-                                                        {% endif %}
-                                                    </span>
+                                                    {% if slot.status == 'OPEN' and not slot.patient_has_booked %}
+                                                        <span class="slot-availability-capacity">
+                                                            {{ slot.remaining_seats }}
+                                                            {% if slot.remaining_seats|int == 1 %}
+                                                                seat remaining
+                                                            {% else %}
+                                                                seats remaining
+                                                            {% endif %}
+                                                        </span>
+                                                    {% endif %}
 
-                                                    {% if slot.remaining_seats|int > 0 %}
+                                                    {% if slot.status == 'BLOCKED' %}
+                                                        <div class="slot-lifecycle-state slot-state-blocked">
+                                                            <strong>Blacked out</strong>
+                                                            <small>This time is unavailable due to a doctor blackout.</small>
+                                                        </div>
+                                                    {% elif slot.status == 'PASSED' %}
+                                                        <div class="slot-lifecycle-state slot-state-passed">
+                                                            <strong>Passed</strong>
+                                                            <small>This appointment time has passed.</small>
+                                                        </div>
+                                                    {% elif slot.status == 'CANCELLED' %}
+                                                        <div class="slot-lifecycle-state slot-state-cancelled">
+                                                            <strong>Cancelled</strong>
+                                                            <small>The doctor has closed this slot.</small>
+                                                        </div>
+                                                    {% elif slot.status == 'COMPLETED' %}
+                                                        <div class="slot-lifecycle-state slot-state-completed">
+                                                            <strong>Completed</strong>
+                                                            <small>This appointment time has ended.</small>
+                                                        </div>
+                                                    {% elif slot.patient_has_booked %}
+                                                        <div class="slot-booked-state" role="status">
+                                                            <span class="slot-booked-state-icon" aria-hidden="true">✓</span>
+                                                            <span>
+                                                                <strong>Booked by you</strong>
+                                                                <small>Appointment confirmed · View details in My Appointments</small>
+                                                            </span>
+                                                        </div>
+                                                    {% elif slot.patient_waitlist_status %}
+                                                        <div class="slot-full-notice">
+                                                            <strong>Already joined</strong>
+                                                            <p>You are already on this slot's waitlist ({{ slot.patient_waitlist_status|replace('_',' ')|title }}). You cannot join again.</p>
+                                                        </div>
+                                                    {% elif slot.remaining_seats|int > 0 %}
                                                         <form method="POST" action="{{ url_for('book_appointment') }}" class="slot-booking-form">
                                                             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                                             <input type="hidden" name="slot_id" value="{{ slot.slot_id }}">
@@ -312,7 +347,21 @@
                                                             <button class="btn btn-primary btn-small" type="submit" onclick="return confirm('Confirm booking this consultation slot?');">Book slot</button>
                                                         </form>
                                                     {% else %}
-                                                        <span class="slot-booking-unavailable">Fully booked</span>
+                                                        <div class="slot-full-notice">
+                                                            <strong>Slot full</strong>
+                                                            <p>
+                                                                No seats are currently available.
+                                                                Click below to join the waitlist.
+                                                            </p>
+                                                        </div>
+
+                                                        <form method="POST"
+                                                            action="{{ url_for('patient_join_waitlist', slot_id=slot.slot_id) }}">
+                                                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                                            <button class="btn btn-secondary btn-small" type="submit">
+                                                                Join waitlist
+                                                            </button>
+                                                        </form>
                                                     {% endif %}
 
                                                 </article>

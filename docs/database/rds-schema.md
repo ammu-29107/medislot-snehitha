@@ -101,7 +101,7 @@ Blackout periods suppress slot generation for the affected interval.
 - `appointment_id` — primary key.
 - `patient_id` — foreign key to `patients`.
 - `doctor_id` — foreign key to `doctors`.
-- `slot_id` — identifier of the corresponding DynamoDB slot.
+- `slot_id` — foreign key to the authoritative RDS `slots` table.
 - `consultation_type_id` — foreign key to `consultation_types`.
 - `scheduled_start` — appointment instant, stored consistently and rendered in IST.
 - `scheduled_end`
@@ -153,24 +153,26 @@ The operation record supports recovery and audit. It must be updated safely as t
 
 ## 5. Waitlist business records
 
-Operational queue ordering, time-limited offers, and slot holds are coordinated in DynamoDB. RDS may retain durable business records for reporting and audit.
+Waitlist entries, offers, FIFO ordering and exclusive holds are authoritative RDS records. The `appointment-maintenance` Lambda locks the relevant MySQL slot and waitlist rows in a transaction; the `slots.active_hold_count` value is updated in the same transaction as the offer state and outbox event.
 
 ### `waitlist_entries`
 - `waitlist_entry_id` — primary key.
+- `slot_id` — foreign key to `slots`.
 - `patient_id` — foreign key to `patients`.
-- `doctor_id` — foreign key to `doctors`.
-- `requested_slot_id` or requested availability criteria.
-- `status`
-- `created_at`, `updated_at`
+- `status` — `WAITING`, `OFFERED`, `BOOKED`, `CANCELLED`, `EXPIRED`, or `DECLINED`.
+- `joined_at`
+- `cancelled_at`
 
-### `waitlist_offer_history` (optional durable audit projection)
-- `offer_history_id` — primary key.
+FIFO order is `(joined_at, waitlist_entry_id)`. A patient may have at most five active waitlist entries; the API enforces this rule transactionally.
+
+### `waitlist_offers`
+- `offer_id` — primary key.
 - `waitlist_entry_id` — foreign key to `waitlist_entries`.
-- `offer_id` — DynamoDB offer identifier.
-- `status`
-- `offered_at`, `responded_at`, `expired_at`
+- `appointment_id` — nullable reference populated when an offer is accepted.
+- `status` — `PENDING`, `ACCEPTED`, `REJECTED`, `EXPIRED`, or `CANCELLED`.
+- `offered_at`, `expires_at`, `responded_at`
 
-Waitlist offers are FIFO. An offer provides a 15-minute exclusive hold. A patient may have at most five active waitlist entries. The operational hold and capacity reservation are enforced in DynamoDB; an RDS history row alone does not reserve capacity.
+An offer provides a 15-minute exclusive hold by default. The hold is represented by `slots.active_hold_count`; an offer record alone is not enough to reserve capacity. Offer acceptance, decline and expiry must update the offer, waitlist entry, slot counters and transactional outbox consistently.
 
 ## 6. Health camps
 
@@ -226,7 +228,7 @@ Policy values should be configurable through the agreed configuration mechanism 
 - Store timestamps consistently and convert to/from `Asia/Kolkata` at application boundaries.
 - Store monetary values using an exact decimal type, not floating point.
 - Use explicit status values and audit timestamps.
-- Do not add `doctor_slots` to this schema; materialised slot inventory is in DynamoDB.
+- The materialised appointment slot inventory is the RDS `slots` table.
 
 
 ## 8. Implemented RDS slot inventory decision

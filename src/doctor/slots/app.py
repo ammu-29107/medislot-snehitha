@@ -426,6 +426,94 @@ def list_blackouts(cursor, doctor_id):
     return cursor.fetchall()
 
 
+def delete_blackout(cursor, doctor_id, blackout_id):
+    """
+    Remove one of the authenticated doctor's blackout periods.
+
+    Only future slots that were blocked specifically by a blackout are
+    reopened, and only when no other blackout still overlaps the slot.
+    Every reopened slot is added to the inventory outbox in this transaction.
+    """
+    cursor.execute(
+        """
+        SELECT blackout_id, start_at, end_at
+        FROM blackout_dates
+        WHERE blackout_id = %s
+          AND doctor_id = %s
+        FOR UPDATE
+        """,
+        (blackout_id, doctor_id),
+    )
+    blackout = cursor.fetchone()
+    if not blackout:
+        raise LookupError("Blackout period not found")
+
+    cursor.execute(
+        "DELETE FROM blackout_dates WHERE blackout_id = %s AND doctor_id = %s",
+        (blackout_id, doctor_id),
+    )
+    if cursor.rowcount != 1:
+        raise RuntimeError("Blackout period could not be removed")
+
+    now_ist = datetime.now(IST).replace(tzinfo=None)
+    cursor.execute(
+        """
+        SELECT s.slot_id
+        FROM slots AS s
+        WHERE s.doctor_id = %s
+          AND s.start_at < %s
+          AND s.end_at > %s
+          AND s.start_at > %s
+          AND s.status = 'BLOCKED'
+          AND s.closure_reason = 'BLACKOUT'
+          AND s.booked_count = 0
+          AND s.active_hold_count = 0
+          AND NOT EXISTS (
+              SELECT 1
+              FROM blackout_dates AS remaining
+              WHERE remaining.doctor_id = s.doctor_id
+                AND remaining.start_at < s.end_at
+                AND remaining.end_at > s.start_at
+          )
+        FOR UPDATE
+        """,
+        (
+            doctor_id,
+            blackout["end_at"],
+            blackout["start_at"],
+            now_ist,
+        ),
+    )
+    restorable_slots = cursor.fetchall()
+    restored_ids = [int(row["slot_id"]) for row in restorable_slots]
+
+    if restored_ids:
+        placeholders = ", ".join(["%s"] * len(restored_ids))
+        cursor.execute(
+            f"""
+            UPDATE slots
+            SET status = 'OPEN', closure_reason = NULL
+            WHERE slot_id IN ({placeholders})
+              AND doctor_id = %s
+              AND status = 'BLOCKED'
+              AND closure_reason = 'BLACKOUT'
+              AND booked_count = 0
+              AND active_hold_count = 0
+            """,
+            (*restored_ids, doctor_id),
+        )
+        restored_count = cursor.rowcount
+        for slot_id in restored_ids:
+            enqueue_slot_inventory(cursor, slot_id)
+    else:
+        restored_count = 0
+
+    return {
+        "blackout_id": blackout_id,
+        "slots_restored": restored_count,
+    }
+
+
 def handler(event, context):
     doctor_id = get_identity(event)
 
@@ -442,8 +530,13 @@ def handler(event, context):
     path = event.get("rawPath") or event.get("path") or ""
     query = event.get("queryStringParameters") or {}
 
-    is_blackout_route = path.rstrip("/").endswith("/blackout-dates")
-    is_slot_route = path.rstrip("/").endswith("/slots")
+    normalized_path = path.rstrip("/")
+    is_blackout_route = (
+        normalized_path.endswith("/blackout-dates")
+        or "/blackout-dates/" in normalized_path
+    )
+    is_blackout_item_route = "/blackout-dates/" in normalized_path
+    is_slot_route = normalized_path.endswith("/slots")
 
     if not is_blackout_route and not is_slot_route:
         return response(404, {"message": "Route not found"})
@@ -457,7 +550,7 @@ def handler(event, context):
             ensure_active_doctor(
                 cursor,
                 doctor_id,
-                lock=(method == "POST"),
+                lock=(method in ("POST", "DELETE")),
             )
 
             if is_slot_route and method == "GET":
@@ -477,12 +570,24 @@ def handler(event, context):
                     "status": "OPEN",
                 })
 
-            if is_blackout_route and method == "GET":
+            if is_blackout_item_route and method == "DELETE":
+                raw_blackout_id = normalized_path.rsplit("/", 1)[-1]
+                blackout_id = parse_positive_integer(
+                    raw_blackout_id, "blackout_id"
+                )
+                result = delete_blackout(cursor, doctor_id, blackout_id)
+                connection.commit()
+                return response(200, {
+                    "message": "Blackout removed",
+                    **result,
+                })
+
+            if is_blackout_route and method == "GET" and not is_blackout_item_route:
                 result = list_blackouts(cursor, doctor_id)
                 connection.commit()
                 return response(200, {"blackout_dates": result})
 
-            if is_blackout_route and method == "POST":
+            if is_blackout_route and method == "POST" and not is_blackout_item_route:
                 data = get_body(event)
                 blackout_id, blocked_count = create_blackout(
                     cursor, doctor_id, data

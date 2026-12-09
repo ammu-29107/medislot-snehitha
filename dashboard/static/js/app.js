@@ -48,6 +48,15 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    // Dismissible waitlist offer popover. The offer remains actionable in
+    // the waitlist table; dismissing this notice never accepts or declines it.
+    document.querySelectorAll("[data-dismiss-waitlist-offer]").forEach((button) => {
+        button.addEventListener("click", () => {
+            const popover = button.closest("#waitlistOfferPopover");
+            if (popover) popover.remove();
+        });
+    });
+
     // Shared profile-photo preview modal.
     const modal = document.getElementById("imagePreviewModal");
     const modalImage = document.getElementById("imageModalPhoto");
@@ -201,6 +210,69 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
 
+    // Patient reschedule: filter the already-loaded eligible slots by their IST date.
+    const reschedulePicker = document.getElementById("reschedulePicker");
+    if (reschedulePicker) {
+        const slotCards = Array.from(reschedulePicker.querySelectorAll(".reschedule-slot-option"));
+        const fromInput = document.getElementById("rescheduleDateFrom");
+        const toInput = document.getElementById("rescheduleDateTo");
+        const clearDates = document.getElementById("clearRescheduleDates");
+        const count = document.getElementById("rescheduleSlotCount");
+        const emptyState = document.getElementById("rescheduleNoSlots");
+        const selectedSummary = document.getElementById("rescheduleSelectedSlot");
+        const dateValues = slotCards.map((card) => card.dataset.slotDate).filter(Boolean).sort();
+
+        if (dateValues.length && fromInput && toInput) {
+            fromInput.min = dateValues[0];
+            fromInput.max = dateValues[dateValues.length - 1];
+            toInput.min = dateValues[0];
+            toInput.max = dateValues[dateValues.length - 1];
+            // Start with the earliest available date so patients don't face a long list.
+            fromInput.value = dateValues[0];
+            toInput.value = dateValues[0];
+        }
+
+        const filterSlots = () => {
+            const from = fromInput?.value || "";
+            const to = toInput?.value || "";
+            let visible = 0;
+            slotCards.forEach((card) => {
+                const date = card.dataset.slotDate || "";
+                const show = (!from || date >= from) && (!to || date <= to);
+                card.hidden = !show;
+                if (show) visible += 1;
+            });
+            if (count) count.textContent = `${visible} of ${slotCards.length} available`;
+            if (emptyState) emptyState.hidden = visible !== 0;
+        };
+
+        fromInput?.addEventListener("change", () => {
+            if (toInput?.value && fromInput.value > toInput.value) toInput.value = fromInput.value;
+            filterSlots();
+        });
+        toInput?.addEventListener("change", () => {
+            if (fromInput?.value && toInput.value < fromInput.value) fromInput.value = toInput.value;
+            filterSlots();
+        });
+        clearDates?.addEventListener("click", () => {
+            if (fromInput) fromInput.value = "";
+            if (toInput) toInput.value = "";
+            filterSlots();
+        });
+
+        slotCards.forEach((card) => {
+            const radio = card.querySelector('input[type="radio"]');
+            radio?.addEventListener("change", () => {
+                if (!radio.checked || !selectedSummary) return;
+                const time = card.querySelector(".reschedule-slot-card strong")?.textContent?.trim() || "Selected appointment slot";
+                const details = card.querySelector(".reschedule-slot-card .reschedule-slot-meta")?.textContent?.trim() || "";
+                selectedSummary.textContent = `Selected: ${time}${details ? ` · ${details}` : ""}`;
+                selectedSummary.classList.add("has-selection");
+            });
+        });
+        filterSlots();
+    }
+
     // Patient account deactivation uses an explicit, accessible confirmation dialog.
     const deactivationDialog = document.getElementById("patientDeactivationDialog");
     const openDeactivationButton = document.getElementById("openPatientDeactivation");
@@ -223,6 +295,32 @@ document.addEventListener("DOMContentLoaded", () => {
 
     deactivationDialog?.addEventListener("click", (event) => {
         if (event.target === deactivationDialog) deactivationDialog.close();
+    });
+
+    // Notifications inbox: filter the existing notification cards without a page reload.
+    const notificationFilters = document.querySelectorAll("[data-notification-filter]");
+    const notificationItems = document.querySelectorAll("[data-notification-state]");
+    const notificationNoResults = document.getElementById("notificationsNoResults");
+
+    notificationFilters.forEach((filterButton) => {
+        filterButton.addEventListener("click", () => {
+            const selectedFilter = filterButton.dataset.notificationFilter || "all";
+            let visibleCount = 0;
+
+            notificationFilters.forEach((button) => {
+                const isSelected = button === filterButton;
+                button.classList.toggle("is-active", isSelected);
+                button.setAttribute("aria-pressed", String(isSelected));
+            });
+
+            notificationItems.forEach((item) => {
+                const matches = selectedFilter === "all" || item.dataset.notificationState === selectedFilter;
+                item.hidden = !matches;
+                if (matches) visibleCount += 1;
+            });
+
+            if (notificationNoResults) notificationNoResults.hidden = visibleCount > 0;
+        });
     });
 
     // Patient profile: switch between read-only and edit modes.

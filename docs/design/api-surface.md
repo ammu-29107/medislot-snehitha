@@ -8,7 +8,7 @@
 - Roles: `PUBLIC`, `PATIENT`, `DOCTOR`; `PUBLIC` means no authenticated role is required. There is no admin role.
 - Resource ownership is checked in addition to role. A patient/doctor cannot access another user's private records merely by supplying an ID.
 - All schedule times are IST (`Asia/Kolkata`).
-- This is a proposed contract, not a statement that routes are implemented.
+- The routes below include the M6 paths implemented in the current repository. Confirm exact response fields against the Lambda handlers before treating this document as a generated OpenAPI contract.
 
 ## 2. Authentication
 
@@ -45,8 +45,10 @@ Refresh tokens are reusable for a fixed seven-day session lifetime; refresh does
 | GET | `/doctors/me/availability` | DOCTOR | View own weekly availability |
 | PUT | `/doctors/me/availability` | DOCTOR | Create/replace own weekly availability patterns |
 | POST | `/doctors/me/blackout-dates` | DOCTOR | Create a blackout period |
-| DELETE | `/doctors/me/blackout-dates/{blackoutId}` | DOCTOR | Remove own blackout period |
+| DELETE | `/doctor/blackout-dates/{blackoutId}` | DOCTOR | Remove own blackout period and reopen eligible future slots |
 | GET | `/doctors/me/appointments` | DOCTOR | View own appointments |
+| POST | `/appointments/{appointmentId}/complete` | DOCTOR | Mark an attended appointment COMPLETED |
+| POST | `/appointments/{appointmentId}/no-show` | DOCTOR | Mark a patient who did not attend after slot end as NO_SHOW |
 | POST | `/doctors/me/slots/{slotId}/cancel` | DOCTOR | Cancel own slot and process affected appointments |
 
 The blackout-date collection uses POST to create and DELETE by identifier to remove. No separate endpoint is proposed unless a distinct read/update operation is required by the final product contract.
@@ -61,20 +63,21 @@ The blackout-date collection uses POST to create and DELETE by identifier to rem
 | GET | `/patients/me/appointments/{appointmentId}` | PATIENT | View own appointment details |
 | POST | `/appointments` | PATIENT | Book an available slot |
 | POST | `/appointments/{appointmentId}/cancel` | PATIENT | Cancel own appointment |
-| POST | `/appointments/{appointmentId}/reschedule` | PATIENT | Reschedule own appointment |
+| POST | `/appointments/{appointmentId}/reschedule` | PATIENT | Start an idempotent Step Functions reschedule saga |
+| GET | `/patients/me/appointments/{appointmentId}/reschedule-slots` | PATIENT | List future available slots for the same doctor and consultation type |
+| GET | `/reschedule-operations/{operationId}` | PATIENT | View own reschedule saga status |
 
 ## 6. Waitlist operations
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| POST | `/waitlists` | PATIENT | Join a waitlist |
-| GET | `/patients/me/waitlists` | PATIENT | List own waitlist entries |
-| GET | `/waitlists/{waitlistEntryId}` | PATIENT | View own waitlist entry |
-| DELETE | `/waitlists/{waitlistEntryId}` | PATIENT | Leave own waitlist |
-| POST | `/waitlist-offers/{offerId}/accept` | PATIENT | Accept own active offer |
-| POST | `/waitlist-offers/{offerId}/decline` | PATIENT | Decline own active offer |
+| POST | `/slots/{slotId}/waitlist` | PATIENT | Join the waitlist for a full future slot |
+| DELETE | `/slots/{slotId}/waitlist` | PATIENT | Leave the waitlist for a slot |
+| GET | `/patients/me/waitlists` | PATIENT | List own active waitlist entries and offers |
+| POST | `/waitlist-offers/{offerId}/accept` | PATIENT | Accept own active offer and convert the hold into an appointment |
+| POST | `/waitlist-offers/{offerId}/decline` | PATIENT | Decline own active offer and release its hold |
 
-Waitlist offers are exclusive for 15 minutes. A patient may have at most five active waitlist entries. Offer acceptance/decline verifies ownership, state, and expiry.
+Waitlist offers are exclusive for the SSM-configured hold duration (default 15 minutes). A patient may have at most five active waitlist entries. Promotion is FIFO by `joined_at` and entry ID. The expiry sweeper performs the actual state/capacity transition; DynamoDB TTL is not used as the expiry trigger.
 
 ## 7. Health-camp operations
 
@@ -94,6 +97,8 @@ Camp capacity is between 2 and 10. Registration must be capacity-safe and idempo
 - Patient endpoints require `PATIENT` and enforce patient ownership.
 - Doctor endpoints require `DOCTOR` and enforce doctor ownership.
 - Appointment cancellation/rescheduling requires the owning patient.
+- Reschedule operation status is scoped by both operation ID and patient ID.
+- Waitlist entries and offers are scoped by patient ownership; offer IDs cannot be used by another patient.
 - Slot cancellation requires the owning doctor.
 - Waitlist and health-camp registration endpoints require `PATIENT`.
 - Authentication endpoints validate the relevant credential/session rather than accepting a role supplied by the caller.
@@ -111,3 +116,7 @@ Use consistent JSON response envelopes and structured error codes. Relevant outc
 - `5xx` unexpected server/dependency failure.
 
 Exact response schemas, pagination conventions, and rate limits should be specified before implementation of each endpoint.
+
+## 10. Frozen appointment lifecycle and attendance outcomes
+
+The only appointment status values are `CONFIRMED`, `COMPLETED`, `CANCELLED_BY_PATIENT`, `CANCELLED_BY_DOCTOR`, and `NO_SHOW`. No intermediate `PRESENT` or `CHECKED_IN` status is used. The doctor marks an attended consultation `COMPLETED`. After the slot ends, the doctor may mark a still-`CONFIRMED` appointment `NO_SHOW`. If it remains `CONFIRMED`, the scheduled sweeper marks it `NO_SHOW` 30 minutes after slot end and alerts the doctor.

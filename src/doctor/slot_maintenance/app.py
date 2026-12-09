@@ -3,7 +3,7 @@ import os
 import json
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import boto3
@@ -20,7 +20,6 @@ DB_USER = os.environ["DB_USER"]
 DB_PASSWORD_PARAMETER = os.environ["DB_PASSWORD_PARAMETER"]
 
 IST = ZoneInfo("Asia/Kolkata")
-NO_SHOW_GRACE_MINUTES = max(0, int(os.getenv("NO_SHOW_GRACE_MINUTES", "15")))
 
 
 def get_connection():
@@ -111,65 +110,9 @@ def handler(event, context):
         connection = get_connection()
 
         with connection.cursor() as cursor:
-            no_show_cutoff = now_ist - timedelta(
-                minutes=NO_SHOW_GRACE_MINUTES
-            )
             cursor.execute(
                 """
-                SELECT a.appointment_id, a.patient_id, a.slot_id, s.doctor_id
-                FROM appointments a
-                INNER JOIN slots s ON s.slot_id = a.slot_id
-                WHERE a.status = 'CONFIRMED'
-                  AND s.end_at <= %s
-                ORDER BY a.appointment_id
-                FOR UPDATE
-                """,
-                (no_show_cutoff,),
-            )
-            no_show_rows = cursor.fetchall()
-            no_show_count = 0
-            for appointment in no_show_rows:
-                cursor.execute(
-                    """
-                    UPDATE appointments
-                    SET status = 'NO_SHOW'
-                    WHERE appointment_id = %s AND status = 'CONFIRMED'
-                    """,
-                    (appointment["appointment_id"],),
-                )
-                if cursor.rowcount != 1:
-                    continue
-                cursor.execute(
-                    """
-                    INSERT INTO appointment_status_history (
-                        appointment_id, previous_status, new_status,
-                        changed_by_role, changed_by_id, reason
-                    )
-                    VALUES (%s, 'CONFIRMED', 'NO_SHOW', 'SYSTEM', NULL, %s)
-                    """,
-                    (
-                        appointment["appointment_id"],
-                        f"No attendance recorded within {NO_SHOW_GRACE_MINUTES} minutes after the slot ended",
-                    ),
-                )
-                enqueue_appointment_event(
-                    cursor,
-                    int(appointment["appointment_id"]),
-                    "APPOINTMENT_NO_SHOW",
-                    {
-                        "appointment_id": int(appointment["appointment_id"]),
-                        "patient_id": int(appointment["patient_id"]),
-                        "doctor_id": int(appointment["doctor_id"]),
-                        "slot_id": int(appointment["slot_id"]),
-                        "status": "NO_SHOW",
-                        "refund_percentage": "0",
-                    },
-                )
-                no_show_count += 1
-
-            cursor.execute(
-                """
-                SELECT slot_id
+                SELECT slot_id, booked_count
                 FROM slots
                 WHERE status = 'OPEN'
                   AND end_at <= %s
@@ -178,25 +121,33 @@ def handler(event, context):
                 (now_ist,),
             )
 
-            completed_slot_ids = [
-                str(row["slot_id"])
-                for row in cursor.fetchall()
-            ]
+            expired_slots = cursor.fetchall()
+            passed_count = 0
+            completed_count = 0
 
-            cursor.execute(
-                """
-                UPDATE slots s
-                SET s.status = 'COMPLETED'
-                WHERE s.status = 'OPEN'
-                  AND s.end_at <= %s
-                """,
-                (now_ist,),
-            )
-
-            completed_count = cursor.rowcount
-
-            for slot_id in completed_slot_ids:
-                enqueue_slot_inventory(cursor, int(slot_id))
+            for slot in expired_slots:
+                slot_id = int(slot["slot_id"])
+                target_status = (
+                    "COMPLETED"
+                    if int(slot.get("booked_count") or 0) > 0
+                    else "PASSED"
+                )
+                cursor.execute(
+                    """
+                    UPDATE slots
+                    SET status = %s
+                    WHERE slot_id = %s
+                      AND status = 'OPEN'
+                      AND end_at <= %s
+                    """,
+                    (target_status, slot_id, now_ist),
+                )
+                if cursor.rowcount:
+                    if target_status == "PASSED":
+                        passed_count += 1
+                    else:
+                        completed_count += 1
+                    enqueue_slot_inventory(cursor, slot_id)
 
         connection.commit()
 
@@ -209,9 +160,8 @@ def handler(event, context):
             "statusCode": 200,
             "body": json.dumps({
                 "message": "Slot maintenance completed",
+                "slots_marked_passed": passed_count,
                 "slots_marked_completed": completed_count,
-                "appointments_marked_no_show": no_show_count,
-                "no_show_grace_minutes": NO_SHOW_GRACE_MINUTES,
                 "processed_at": now_ist.isoformat(),
                 "timezone": "Asia/Kolkata",
             }),

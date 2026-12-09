@@ -146,3 +146,53 @@ def test_availability_change_redivides_future_slots_immediately():
         datetime(2026, 11, 24, 9, 30),
     ]
     assert all(item[5] == 1 for item in cursor.inserted_slots)
+
+
+class RescheduleSlotsCursor:
+    def __init__(self):
+        self.fetchone_results = [
+            {
+                "appointment_id": 12,
+                "patient_id": 42,
+                "slot_id": 30,
+                "status": "CONFIRMED",
+                "start_at": datetime(2026, 12, 5, 10, 0),
+                "doctor_id": 7,
+                "consultation_type_id": 3,
+            },
+            {"total": 1},
+        ]
+        self.queries = []
+        self.slot_rows = [{
+            "slot_id": 31,
+            "start_at": datetime(2026, 12, 6, 10, 0),
+            "end_at": datetime(2026, 12, 6, 10, 30),
+            "capacity": 1,
+            "booked_count": 0,
+            "active_hold_count": 0,
+            "consultation_fee": Decimal("500.00"),
+            "free_seats": 1,
+        }]
+
+    def execute(self, query, params=None):
+        self.queries.append((" ".join(query.split()), params))
+
+    def fetchone(self):
+        return self.fetchone_results.pop(0)
+
+    def fetchall(self):
+        return self.slot_rows
+
+
+def test_reschedule_slot_discovery_only_returns_same_doctor_and_consultation(monkeypatch):
+    cursor = RescheduleSlotsCursor()
+    monkeypatch.setattr(appointments_api, "now_ist", lambda: datetime(2026, 11, 30, 9, 0))
+    monkeypatch.setattr(appointments_api, "get_ssm_int", lambda name, default: default)
+
+    slots = appointments_api.list_reschedule_slots(cursor, 42, 12)
+
+    assert len(slots) == 1
+    assert slots[0]["slot_id"] == 31
+    assert "s.doctor_id=%s" in cursor.queries[-1][0]
+    assert "s.consultation_type_id=%s" in cursor.queries[-1][0]
+    assert "s.booked_count+s.active_hold_count<s.capacity" in cursor.queries[-1][0]

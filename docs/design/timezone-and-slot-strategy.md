@@ -2,72 +2,56 @@
 
 ## 1. Timezone standard
 
-MediSlot uses **India Standard Time only: `Asia/Kolkata` (UTC+05:30)**.
+MediSlot uses India Standard Time only: `Asia/Kolkata` (UTC+05:30).
 
-- All doctor availability schedules are entered and interpreted in IST.
-- All patient-facing slot and appointment times are displayed in IST.
-- All business cutoffs, reminder schedules, waitlist expiry displays, and no-show calculations use the same IST scheduling context.
-- The product does not support user-selectable timezones.
-- No daylight-saving-time conversion is required or supported.
+- Doctor availability is entered and interpreted in IST.
+- Patient-facing slot and appointment times are displayed in IST.
+- Booking cutoffs, reschedule cutoffs, waitlist offer expiry and no-show calculations use the same IST scheduling context.
+- The product does not support user-selectable timezones or DST conversion.
+- The application must not infer the business timezone from the EC2/Lambda host timezone.
 
-If timestamps are stored internally in UTC for consistency, the application must convert explicitly to/from `Asia/Kolkata` at input, query, and display boundaries. The timezone must not be inferred from the server's local timezone.
+## 2. Authoritative slot storage
 
-## 2. Availability source
+RDS MySQL is authoritative for materialised slots and capacity. DynamoDB `SlotInventoryTable` is a projection used for operational reads; it does not decide whether a booking is accepted.
 
-Recurring weekly doctor availability is stored in RDS in `doctor_weekly_availability`. Blackout dates and periods are stored in `doctor_blackout_dates`.
-
-A doctor may define multiple availability windows per weekday. Validation prevents invalid start/end times and overlapping windows. Effective dates determine when a recurring pattern applies.
+The `slots` table contains the slot identity, doctor, consultation type, start/end DATETIME values, capacity, `booked_count`, `active_hold_count`, status and inventory version. Slot times are represented as IST wall-clock values under the project's fixed IST-only rule.
 
 ## 3. Slot generation
 
-A scheduled generation process materialises a rolling 30-day window of appointment slots in DynamoDB.
+The slot materialiser generates the rolling 30-day window from active weekly availability patterns and blackout dates, and persists slots in MySQL. It must be idempotent:
 
-1. Read active weekly availability patterns.
-2. Expand patterns into concrete IST dates/times within the rolling window.
+1. Read active availability patterns and consultation configuration.
+2. Expand them into concrete IST dates/times within the rolling window.
 3. Apply effective date ranges and blackout periods.
-4. Apply consultation type duration and capacity.
-5. Generate stable slot identifiers.
-6. Write slots idempotently to `SlotInventoryTable`.
-7. Avoid duplicate generation when a schedule is retried.
+4. Apply consultation duration and configured capacity.
+5. Generate stable slot identities and insert/update without resetting booked or held capacity.
+6. Increment the inventory version and write the projection outbox when a material inventory field changes.
 
-A daily scheduler advances the rolling window by one day. It must not regenerate existing slots in a way that resets capacity or overwrites booking/hold state.
+## 4. DynamoDB projection
 
-## 4. Slot attributes
+After a committed MySQL slot change, `slot_inventory_outbox` records the slot and version. The inventory projector asynchronously writes the current state to `SlotInventoryTable`. Version checks prevent stale projection events from overwriting newer state.
 
-Each materialised slot should identify:
-- `slotId`
-- `doctorId`
-- consultation type
-- start and end timestamp
-- configured capacity
-- confirmed booking count
-- active waitlist hold count
-- status/version
-- creation/update metadata
-
-Capacity must be shared between confirmed bookings and active waitlist holds.
+A projection delay must not make a full slot bookable or hide a committed booking from the authoritative MySQL system.
 
 ## 5. Consultation types
 
 | Type | Duration | Capacity |
 |---|---:|---:|
-| Quick | 15 minutes | 1 |
-| Standard | 30 minutes | 1 |
-| Detailed | 60 minutes | 1 |
-| Health Camp | 60 minutes | 2–10 |
+| Quick Consult | 15 minutes | 1 |
+| Standard Consult | 30 minutes | 1 |
+| Detailed Consult | 60 minutes | 1 |
+| Health Camp Session | 60 minutes | 2–10 |
 
 ## 6. Scheduling rules
 
 - Do not expose or permit booking of past slots.
 - A patient can have only one appointment for a given slot.
-- A doctor can have at most three upcoming appointments.
-- A waitlist offer creates a 15-minute exclusive hold.
-- A waitlist patient may have at most five active waitlist entries.
-- No-show is determined 30 minutes after the appointment slot ends.
+- A patient may have at most three upcoming appointments with the same doctor.
+- A waitlist offer creates an exclusive 15-minute hold (duration from SSM).
+- A patient may have at most five active waitlist entries.
+- A confirmed appointment still not attended 30 minutes after slot end is marked `NO_SHOW`.
 - Rescheduling is allowed at most twice and is blocked within six hours of appointment start.
 
 ## 7. Idempotency and stale data
 
-Slot generation and rolling-window advancement must be idempotent. A retry must not reset counters, reactivate a cancelled slot, or overwrite a reservation. Slot status and capacity changes are handled by the booking/availability workflows, not by blindly rerunning generation.
-
-All comparisons use a single well-defined timestamp representation and explicit IST conversion. No multi-timezone or DST rules are part of this design.
+Slot generation and rolling-window advancement must be idempotent. A retry must not reset counters, reactivate a cancelled slot or overwrite a reservation. Capacity changes are handled by the booking, waitlist and reschedule transactions, not by blindly rerunning generation.

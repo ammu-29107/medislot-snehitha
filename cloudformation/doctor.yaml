@@ -403,7 +403,6 @@ Resources:
           DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
           LOG_LEVEL: INFO
           SLOT_INVENTORY_TABLE: !Sub '${ProjectName}-${Environment}-slot-inventory'
-          NO_SHOW_GRACE_MINUTES: '15'
 
   SlotMaterialiserFunction:
     Type: AWS::Lambda::Function
@@ -640,6 +639,19 @@ Resources:
         Fn::ImportValue:
           Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
       RouteKey: 'POST /doctor/blackout-dates'
+      AuthorizationType: CUSTOM
+      AuthorizerId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${SchedulingIntegration}'
+
+  BlackoutDatesDeleteRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'DELETE /doctor/blackout-dates/{blackoutId}'
       AuthorizationType: CUSTOM
       AuthorizerId:
         Fn::ImportValue:
