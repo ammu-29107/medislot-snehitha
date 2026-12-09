@@ -88,6 +88,7 @@ jobs:
 
   deploy-network:
     name: Deploy network stack
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: validate
     runs-on: ubuntu-latest
 
@@ -134,6 +135,7 @@ jobs:
 
   deploy-data:
     name: Deploy database and data resources
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: deploy-network
     runs-on: ubuntu-latest
 
@@ -473,6 +475,7 @@ jobs:
 
   deploy-auth:
     name: Package and deploy authentication API
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: deploy-data
     runs-on: ubuntu-latest
 
@@ -734,6 +737,7 @@ jobs:
 
   deploy-doctor:
     name: Package and deploy doctor APIs
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: deploy-auth
     runs-on: ubuntu-latest
 
@@ -928,6 +932,7 @@ jobs:
 
   deploy-patient:
     name: Package and deploy patient portal APIs
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: deploy-doctor
     runs-on: ubuntu-latest
 
@@ -1037,6 +1042,7 @@ jobs:
 
   deploy-dashboard:
     name: Package and deploy dashboard
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: [deploy-patient, deploy-appointments]
     runs-on: ubuntu-latest
 
@@ -1290,6 +1296,7 @@ jobs:
 
   deploy-appointments:
     name: Package and deploy appointment APIs
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: deploy-data
     runs-on: ubuntu-latest
 
@@ -1598,6 +1605,7 @@ jobs:
 
   contract-database:
     name: Finalize database lifecycle migration
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: [deploy-dashboard, deploy-doctor]
     runs-on: ubuntu-latest
 
