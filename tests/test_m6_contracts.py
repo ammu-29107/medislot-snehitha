@@ -41,7 +41,7 @@ def test_notifications_use_outbox_sqs_ses_dashboard_and_deterministic_reminders(
     assert "AWS::SNS::Topic" in template  # retained topics for compatibility
     assert "ses.send_email" in notifications
     assert "user_notifications" in notifications
-    assert "SES_FROM_EMAIL" in notifications
+    assert "EMAIL" in notifications
     assert "uuid.uuid5" in notifications
     assert "AppointmentReminderDue" in notifications
     assert "events.put_events" in publisher
@@ -204,7 +204,7 @@ def test_ses_sender_identity_is_managed_by_cloudformation():
     workflow = read(".github/workflows/deploy.yaml")
     assert "Type: AWS::SES::EmailIdentity" in template
     assert "EmailIdentity: !Ref SesFromEmail" in template
-    assert "SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}" in workflow
+    assert "EMAIL: ${{ vars.EMAIL }}" in workflow
     assert "CloudFormation will create the SES identity" in workflow
 
 

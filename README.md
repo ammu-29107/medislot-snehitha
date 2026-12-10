@@ -34,7 +34,7 @@ See [`docs/dashboard/milestone-5-6-implementation-checklist.md`](docs/dashboard/
 
 ## SES sender identity and transactional notifications
 
-- Set the GitHub repository variable `SES_FROM_EMAIL` to the intended sender address (currently `medislot.notifications@gmail.com`).
+- Set the GitHub repository variable `EMAIL` to the intended sender address (currently `medislot.notifications@gmail.com`).
 - The appointments CloudFormation stack creates an `AWS::SES::EmailIdentity` for that address in the stack region (`us-east-1` in this deployment).
 - After the stack creates the identity, open the SES verification email delivered to that mailbox and click the verification link. CloudFormation cannot complete that mailbox-owner action.
 - The GitHub OIDC deployment role must be allowed to manage SES email identities (at minimum the SES identity create/read/delete operations required by CloudFormation) in the deployment region.

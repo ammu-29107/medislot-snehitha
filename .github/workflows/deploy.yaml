@@ -1570,12 +1570,12 @@ jobs:
           APPOINTMENT_MAINTENANCE_KEY: ${{ steps.appointment_maintenance_package.outputs.appointment_maintenance_key }}
           APPOINTMENT_NOTIFICATIONS_KEY: ${{ steps.appointment_notifications_package.outputs.appointment_notifications_key }}
           NOTIFICATION_DISPATCH_TABLE: ${{ steps.data.outputs.notification_dispatch_table }}
-          SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}
+          EMAIL: ${{ vars.EMAIL }}
         run: |
           set -euo pipefail
 
-          if [[ -z "$SES_FROM_EMAIL" ]]; then
-            echo "Repository variable SES_FROM_EMAIL is required (CloudFormation will create the SES identity)."
+          if [[ -z "$EMAIL" ]]; then
+            echo "Repository variable EMAIL is required (CloudFormation will create the SES identity)."
             exit 1
           fi
 
@@ -1598,7 +1598,7 @@ jobs:
               AppointmentMaintenanceCodeKey="$APPOINTMENT_MAINTENANCE_KEY" \
               AppointmentNotificationsCodeKey="$APPOINTMENT_NOTIFICATIONS_KEY" \
               NotificationDispatchTableName="$NOTIFICATION_DISPATCH_TABLE" \
-              SesFromEmail="$SES_FROM_EMAIL" \
+              SesFromEmail="$EMAIL" \
             --region "$REGION" \
             --capabilities CAPABILITY_NAMED_IAM \
             --no-fail-on-empty-changeset

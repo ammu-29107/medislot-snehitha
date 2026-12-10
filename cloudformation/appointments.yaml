@@ -902,7 +902,7 @@ Resources:
           DB_USER: !Ref DatabaseUsername
           DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
           NOTIFICATION_DISPATCH_TABLE: !Ref NotificationDispatchTableName
-          SES_FROM_EMAIL: !Ref SesFromEmail
+          EMAIL: !Ref SesFromEmail
           PROJECT_NAME: !Ref ProjectName
           ENVIRONMENT: !Ref Environment
           LOG_LEVEL: INFO

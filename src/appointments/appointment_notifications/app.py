@@ -29,7 +29,7 @@ DB_NAME = os.getenv("DB_NAME", "medislot")
 DB_USER = os.environ["DB_USER"]
 DB_PASSWORD_PARAMETER = os.environ["DB_PASSWORD_PARAMETER"]
 DISPATCH_TABLE = os.environ["NOTIFICATION_DISPATCH_TABLE"]
-SES_FROM_EMAIL = os.environ["SES_FROM_EMAIL"]
+EMAIL = os.environ["EMAIL"]
 SES_CONFIGURATION_SET = os.getenv("SES_CONFIGURATION_SET")
 DISPATCH_TABLE_OBJ = dynamodb.Table(DISPATCH_TABLE)
 IST = ZoneInfo("Asia/Kolkata")
@@ -233,7 +233,7 @@ def send_custom_email(recipient_email, recipient_name, role, event_type, payload
             },
         }
     }
-    args = {"FromEmailAddress": SES_FROM_EMAIL, "Destination": {"ToAddresses": [recipient_email]},
+    args = {"FromEmailAddress": EMAIL, "Destination": {"ToAddresses": [recipient_email]},
             "Content": content}
     if SES_CONFIGURATION_SET:
         args["ConfigurationSetName"] = SES_CONFIGURATION_SET
