@@ -60,13 +60,6 @@ Parameters:
     Type: String
     Description: SES sender email address; CloudFormation creates the identity and SES emails a verification link
 
-  RecoveryAlertTopicArn:
-    Type: String
-    Default: ''
-    Description: Optional SNS topic ARN for persistent reschedule recovery alerts
-
-Conditions:
-  HasRecoveryAlertTopic: !Not [!Equals [!Ref RecoveryAlertTopicArn, '']]
 
 Resources:
 
@@ -76,6 +69,31 @@ Resources:
     Type: AWS::SES::EmailIdentity
     Properties:
       EmailIdentity: !Ref SesFromEmail
+
+  MediSlotSesConfigurationSet:
+    Type: AWS::SES::ConfigurationSet
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-ses-events'
+
+  MediSlotSesCloudWatchEventDestination:
+    Type: AWS::SES::ConfigurationSetEventDestination
+    Properties:
+      ConfigurationSetName: !Ref MediSlotSesConfigurationSet
+      EventDestination:
+        Enabled: true
+        MatchingEventTypes:
+          - send
+          - reject
+          - bounce
+          - complaint
+          - delivery
+          - deliveryDelay
+          - renderingFailure
+        CloudWatchDestination:
+          DimensionConfigurations:
+            - DimensionName: ConfigurationSet
+              DimensionValueSource: MESSAGE_TAG
+              DefaultDimensionValue: !Sub '${ProjectName}-${Environment}-ses-events'
 
   # --------------------------------------------------
   # APPOINTMENT LAMBDA EXECUTION ROLE
@@ -258,6 +276,22 @@ Resources:
                   - lambda:InvokeFunction
                 Resource: !GetAtt OutboxPublisherFunction.Arn
 
+  SchedulerDlqSendPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: !Sub '${ProjectName}-${Environment}-scheduler-dlq-send'
+      Roles:
+        - !Ref OutboxPublisherScheduleRole
+        - !Ref InventoryProjectorScheduleRole
+        - !Ref AppointmentJobsScheduleRole
+        - !Ref RescheduleRecoveryScheduleRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sqs:SendMessage
+            Resource: !GetAtt SchedulerDeadLetterQueue.Arn
+
   OutboxPublisherSchedule:
     Type: AWS::Scheduler::Schedule
     Properties:
@@ -268,6 +302,8 @@ Resources:
       FlexibleTimeWindow:
         Mode: 'OFF'
       Target:
+        DeadLetterConfig:
+          Arn: !GetAtt SchedulerDeadLetterQueue.Arn
         Arn: !GetAtt OutboxPublisherFunction.Arn
         RoleArn: !GetAtt OutboxPublisherScheduleRole.Arn
         Input: '{}'
@@ -374,6 +410,8 @@ Resources:
       FlexibleTimeWindow:
         Mode: 'OFF'
       Target:
+        DeadLetterConfig:
+          Arn: !GetAtt SchedulerDeadLetterQueue.Arn
         Arn: !GetAtt InventoryProjectorFunction.Arn
         RoleArn: !GetAtt InventoryProjectorScheduleRole.Arn
         Input: '{}'
@@ -405,6 +443,9 @@ Resources:
                 Action:
                   - cloudwatch:PutMetricData
                 Resource: '*'
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: MediSlot
               - Effect: Allow
                 Action:
                   - states:StartExecution
@@ -739,6 +780,18 @@ Resources:
     Properties:
       TopicName: !Sub '${ProjectName}-${Environment}-doctor-notifications'
 
+  SchedulerDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${ProjectName}-${Environment}-scheduler-dlq'
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
   NotificationDeadLetterQueue:
     Type: AWS::SQS::Queue
     Properties:
@@ -768,7 +821,23 @@ Resources:
             Resource: !GetAtt NotificationQueue.Arn
             Condition:
               ArnEquals:
-                aws:SourceArn: !GetAtt NotificationEventsRule.Arn
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${ProjectName}-${Environment}-notification-events'
+
+  NotificationDeadLetterQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref NotificationDeadLetterQueue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt NotificationDeadLetterQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${ProjectName}-${Environment}-notification-events'
 
   NotificationEventsRule:
     Type: AWS::Events::Rule
@@ -789,6 +858,8 @@ Resources:
       Targets:
         - Id: NotificationQueueTarget
           Arn: !GetAtt NotificationQueue.Arn
+          DeadLetterConfig:
+            Arn: !GetAtt NotificationDeadLetterQueue.Arn
 
   AppointmentMaintenanceExecutionRole:
     Type: AWS::IAM::Role
@@ -813,6 +884,9 @@ Resources:
               - Effect: Allow
                 Action: [cloudwatch:PutMetricData]
                 Resource: '*'
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: MediSlot
 
   AppointmentMaintenanceFunction:
     Type: AWS::Lambda::Function
@@ -872,6 +946,9 @@ Resources:
               - Effect: Allow
                 Action: [cloudwatch:PutMetricData]
                 Resource: '*'
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: MediSlot
               - Effect: Allow
                 Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility]
                 Resource: !GetAtt NotificationQueue.Arn
@@ -903,6 +980,7 @@ Resources:
           DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
           NOTIFICATION_DISPATCH_TABLE: !Ref NotificationDispatchTableName
           EMAIL: !Ref SesFromEmail
+          SES_CONFIGURATION_SET: !Ref MediSlotSesConfigurationSet
           PROJECT_NAME: !Ref ProjectName
           ENVIRONMENT: !Ref Environment
           LOG_LEVEL: INFO
@@ -989,6 +1067,8 @@ Resources:
       State: ENABLED
       FlexibleTimeWindow: {Mode: 'OFF'}
       Target:
+        DeadLetterConfig:
+          Arn: !GetAtt SchedulerDeadLetterQueue.Arn
         Arn: !GetAtt AppointmentMaintenanceFunction.Arn
         RoleArn: !GetAtt AppointmentJobsScheduleRole.Arn
         Input: '{"action":"expire_offers"}'
@@ -1001,6 +1081,8 @@ Resources:
       State: ENABLED
       FlexibleTimeWindow: {Mode: 'OFF'}
       Target:
+        DeadLetterConfig:
+          Arn: !GetAtt SchedulerDeadLetterQueue.Arn
         Arn: !GetAtt AppointmentNotificationsFunction.Arn
         RoleArn: !GetAtt AppointmentJobsScheduleRole.Arn
         Input: '{"action":"dispatch_reminders"}'
@@ -1013,28 +1095,11 @@ Resources:
       State: ENABLED
       FlexibleTimeWindow: {Mode: 'OFF'}
       Target:
+        DeadLetterConfig:
+          Arn: !GetAtt SchedulerDeadLetterQueue.Arn
         Arn: !GetAtt AppointmentMaintenanceFunction.Arn
         RoleArn: !GetAtt AppointmentJobsScheduleRole.Arn
         Input: '{"action":"process_no_shows"}'
-
-  RescheduleRecoveryManualReviewAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: !Sub '${ProjectName}-${Environment}-reschedule-manual-review'
-      AlarmDescription: Reschedule operations reached MANUAL_REVIEW and require operator attention.
-      Namespace: MediSlot
-      MetricName: RescheduleRecoveryManualReview
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      DatapointsToAlarm: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: !If
-        - HasRecoveryAlertTopic
-        - [!Ref RecoveryAlertTopicArn]
-        - !Ref AWS::NoValue
 
   RescheduleRecoveryScheduleRole:
     Type: AWS::IAM::Role
@@ -1063,6 +1128,8 @@ Resources:
       State: ENABLED
       FlexibleTimeWindow: {Mode: 'OFF'}
       Target:
+        DeadLetterConfig:
+          Arn: !GetAtt SchedulerDeadLetterQueue.Arn
         Arn: !GetAtt RescheduleWorkerFunction.Arn
         RoleArn: !GetAtt RescheduleRecoveryScheduleRole.Arn
         Input: '{"action":"recover_pending"}'
@@ -1384,3 +1451,8 @@ Outputs:
   InventoryProjectorFunctionName:
     Description: Slot inventory projector Lambda function name
     Value: !Ref InventoryProjectorFunction
+  SchedulerDeadLetterQueueArn:
+    Description: Queue ARN used by EventBridge Scheduler retry-exhaustion delivery.
+    Value: !GetAtt SchedulerDeadLetterQueue.Arn
+    Export:
+      Name: !Sub '${ProjectName}-${Environment}-SchedulerDlqArn'

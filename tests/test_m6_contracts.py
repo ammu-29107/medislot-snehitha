@@ -155,7 +155,8 @@ def test_infrastructure_has_safer_database_and_dashboard_access_defaults():
     data = read("cloudformation/data.yaml")
     network = read("cloudformation/network.yaml")
     workflow = read(".github/workflows/deploy.yaml")
-    assert "BackupRetentionPeriod: 1" in data
+    assert "BackupRetentionPeriod: 7" in data
+    assert "PointInTimeRecoveryEnabled: true" in data
     assert "DeletionProtection: true" in data
     assert "DeletionPolicy: Snapshot" in data
     assert "UpdateReplacePolicy: Snapshot" in data
@@ -204,7 +205,7 @@ def test_ses_sender_identity_is_managed_by_cloudformation():
     workflow = read(".github/workflows/deploy.yaml")
     assert "Type: AWS::SES::EmailIdentity" in template
     assert "EmailIdentity: !Ref SesFromEmail" in template
-    assert "EMAIL: ${{ vars.EMAIL }}" in workflow
+    assert "EMAIL: ${{ secrets.EMAIL }}" in workflow
     assert "CloudFormation will create the SES identity" in workflow
 
 

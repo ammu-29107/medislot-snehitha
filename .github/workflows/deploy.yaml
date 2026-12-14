@@ -78,7 +78,7 @@ jobs:
 
       - name: Validate CloudFormation templates
         run: |
-          cfn-lint cloudformation/network.yaml cloudformation/data.yaml cloudformation/auth.yaml cloudformation/doctor.yaml cloudformation/patient.yaml cloudformation/dashboard.yaml cloudformation/appointments.yaml
+          cfn-lint cloudformation/network.yaml cloudformation/data.yaml cloudformation/auth.yaml cloudformation/doctor.yaml cloudformation/patient.yaml cloudformation/dashboard.yaml cloudformation/appointments.yaml cloudformation/observability.yaml
 
       - name: Scan repository for secrets
         uses: gitleaks/gitleaks-action@v2
@@ -738,7 +738,7 @@ jobs:
   deploy-doctor:
     name: Package and deploy doctor APIs
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    needs: deploy-auth
+    needs: [deploy-auth, deploy-appointments]
     runs-on: ubuntu-latest
 
     permissions:
@@ -1297,7 +1297,7 @@ jobs:
   deploy-appointments:
     name: Package and deploy appointment APIs
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    needs: deploy-data
+    needs: [deploy-data, deploy-auth]
     runs-on: ubuntu-latest
 
     permissions:
@@ -1570,12 +1570,12 @@ jobs:
           APPOINTMENT_MAINTENANCE_KEY: ${{ steps.appointment_maintenance_package.outputs.appointment_maintenance_key }}
           APPOINTMENT_NOTIFICATIONS_KEY: ${{ steps.appointment_notifications_package.outputs.appointment_notifications_key }}
           NOTIFICATION_DISPATCH_TABLE: ${{ steps.data.outputs.notification_dispatch_table }}
-          EMAIL: ${{ vars.EMAIL }}
+          EMAIL: ${{ secrets.EMAIL }}
         run: |
           set -euo pipefail
 
           if [[ -z "$EMAIL" ]]; then
-            echo "Repository variable EMAIL is required (CloudFormation will create the SES identity)."
+            echo "Repository secret EMAIL is required (CloudFormation will create the SES identity and SNS topic)."
             exit 1
           fi
 
@@ -1664,3 +1664,75 @@ jobs:
           fi
           cat "$RESPONSE_FILE"
           echo "Legacy appointment status contraction completed."
+
+  deploy-observability:
+    name: Deploy M7 observability stack
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs:
+      - deploy-appointments
+      - deploy-dashboard
+      - deploy-auth
+      - deploy-doctor
+      - deploy-patient
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read deployment configuration
+        id: config
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "region=$(jq -r '.AWSRegion' config.json)" >> "$GITHUB_OUTPUT"
+          echo "environment=$(jq -r '.Environment' config.json)" >> "$GITHUB_OUTPUT"
+          echo "stack_prefix=$(jq -r '.StackPrefix' config.json)" >> "$GITHUB_OUTPUT"
+          echo "project_name=$(jq -r '.ProjectName' config.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ steps.config.outputs.region }}
+
+      - name: Deploy observability dashboard and alarms
+        env:
+          REGION: ${{ steps.config.outputs.region }}
+          ENVIRONMENT: ${{ steps.config.outputs.environment }}
+          STACK_PREFIX: ${{ steps.config.outputs.stack_prefix }}
+          PROJECT_NAME: ${{ steps.config.outputs.project_name }}
+          ALARM_EMAIL: ${{ secrets.EMAIL }}
+        run: |
+          set -euo pipefail
+          AUTH_API_ID=$(aws cloudformation list-exports --region "$REGION" \
+            --query "Exports[?Name=='${PROJECT_NAME}-${ENVIRONMENT}-AuthApiId'].Value | [0]" --output text)
+          if [[ -z "$AUTH_API_ID" || "$AUTH_API_ID" == "None" ]]; then
+            echo "Could not find the exported AuthApiId for ${PROJECT_NAME}-${ENVIRONMENT}."
+            exit 1
+          fi
+          DASHBOARD_INSTANCE_ID=$(aws cloudformation describe-stacks --stack-name "${STACK_PREFIX}-dashboard" --region "$REGION" \
+            --query "Stacks[0].Outputs[?OutputKey=='DashboardInstanceId'].OutputValue | [0]" --output text)
+          if [[ -z "$DASHBOARD_INSTANCE_ID" || "$DASHBOARD_INSTANCE_ID" == "None" ]]; then
+            echo "Could not find DashboardInstanceId from ${STACK_PREFIX}-dashboard."
+            exit 1
+          fi
+          PARAMS=(
+            "ProjectName=$PROJECT_NAME"
+            "Environment=$ENVIRONMENT"
+            "AuthApiId=$AUTH_API_ID"
+            "DashboardInstanceId=$DASHBOARD_INSTANCE_ID"
+          )
+          if [[ -n "$ALARM_EMAIL" ]]; then
+            PARAMS+=("AlarmEmail=$ALARM_EMAIL")
+          fi
+          aws cloudformation deploy \
+            --template-file cloudformation/observability.yaml \
+            --stack-name "${STACK_PREFIX}-observability" \
+            --parameter-overrides "${PARAMS[@]}" \
+            --region "$REGION" \
+            --no-fail-on-empty-changeset

@@ -36,7 +36,7 @@ def get_connection():
         user=DB_USER,
         password=password,
         database=DB_NAME,
-        port=3306,
+        port=int(os.getenv("DB_PORT", "3306")),
         cursorclass=pymysql.cursors.DictCursor,
         connect_timeout=5,
         read_timeout=25,

@@ -814,6 +814,21 @@ Resources:
                 Action: lambda:InvokeFunction
                 Resource: !GetAtt SlotMaintenanceFunction.Arn
 
+  DoctorSchedulerDlqSendPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: !Sub '${ProjectName}-${Environment}-doctor-scheduler-dlq-send'
+      Roles:
+        - !Ref SlotMaintenanceScheduleRole
+        - !Ref SlotMaterialiserScheduleRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sqs:SendMessage
+            Resource: !ImportValue
+              Fn::Sub: '${ProjectName}-${Environment}-SchedulerDlqArn'
+
   SlotMaintenanceSchedule:
     Type: AWS::Scheduler::Schedule
     Properties:
@@ -824,6 +839,9 @@ Resources:
       FlexibleTimeWindow:
         Mode: 'OFF'
       Target:
+        DeadLetterConfig:
+          Arn: !ImportValue
+            Fn::Sub: '${ProjectName}-${Environment}-SchedulerDlqArn'
         Arn: !GetAtt SlotMaintenanceFunction.Arn
         RoleArn: !GetAtt SlotMaintenanceScheduleRole.Arn
         Input: '{}'
@@ -858,6 +876,9 @@ Resources:
       FlexibleTimeWindow:
         Mode: 'OFF'
       Target:
+        DeadLetterConfig:
+          Arn: !ImportValue
+            Fn::Sub: '${ProjectName}-${Environment}-SchedulerDlqArn'
         Arn: !GetAtt SlotMaterialiserFunction.Arn
         RoleArn: !GetAtt SlotMaterialiserScheduleRole.Arn
         Input: '{}'
