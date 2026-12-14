@@ -1735,33 +1735,13 @@ jobs:
           set -euo pipefail
 
           if [[ -z "$ARTIFACTS_BUCKET" ]]; then
-            echo "ARTIFACTS_BUCKET repository variable is missing."
-            exit 1
-          fi
-
-          AUTH_API_ID=$(aws cloudformation list-exports --region "$REGION" \
-            --query "Exports[?Name=='${PROJECT_NAME}-${ENVIRONMENT}-AuthApiId'].Value | [0]" --output text)
-
-          if [[ -z "$AUTH_API_ID" || "$AUTH_API_ID" == "None" ]]; then
-            echo "AuthApiId export not found."
-            exit 1
-          fi
-
-          DASHBOARD_INSTANCE_ID=$(aws cloudformation describe-stacks \
-            --stack-name "${STACK_PREFIX}-dashboard" --region "$REGION" \
-            --query "Stacks[0].Outputs[?OutputKey=='DashboardInstanceId'].OutputValue | [0]" \
-            --output text)
-
-          if [[ -z "$DASHBOARD_INSTANCE_ID" || "$DASHBOARD_INSTANCE_ID" == "None" ]]; then
-            echo "DashboardInstanceId not found."
+            echo "Deployment artifacts bucket is missing."
             exit 1
           fi
 
           PARAMS=(
             "ProjectName=$PROJECT_NAME"
             "Environment=$ENVIRONMENT"
-            "AuthApiId=$AUTH_API_ID"
-            "DashboardInstanceId=$DASHBOARD_INSTANCE_ID"
           )
 
           if [[ -n "$ALARM_EMAIL" ]]; then
