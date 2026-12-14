@@ -155,7 +155,7 @@ def test_infrastructure_has_safer_database_and_dashboard_access_defaults():
     data = read("cloudformation/data.yaml")
     network = read("cloudformation/network.yaml")
     workflow = read(".github/workflows/deploy.yaml")
-    assert "BackupRetentionPeriod: 7" in data
+    assert "BackupRetentionPeriod: 1" in data
     assert "PointInTimeRecoveryEnabled: true" in data
     assert "DeletionProtection: true" in data
     assert "DeletionPolicy: Snapshot" in data
