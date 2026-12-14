@@ -1582,6 +1582,8 @@ jobs:
           aws cloudformation deploy \
             --template-file cloudformation/appointments.yaml \
             --stack-name "${STACK_PREFIX}-appointments" \
+            --s3-bucket "$ARTIFACTS_BUCKET" \
+            --s3-prefix cloudformation/appointments \
             --parameter-overrides \
               ProjectName="$PROJECT_NAME" \
               Environment="$ENVIRONMENT" \
