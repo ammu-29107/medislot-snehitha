@@ -1668,7 +1668,7 @@ jobs:
           echo "Legacy appointment status contraction completed."
 
   deploy-observability:
-    name: Deploy M7 observability stack
+    name: Deploy MediSlot observability stack
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs:
       - deploy-appointments
@@ -1702,6 +1702,27 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ steps.config.outputs.region }}
 
+      - name: Read deployment artifacts bucket
+        id: data
+        shell: bash
+        env:
+          STACK_PREFIX: ${{ steps.config.outputs.stack_prefix }}
+          REGION: ${{ steps.config.outputs.region }}
+        run: |
+          set -euo pipefail
+          BUCKET=$(aws cloudformation describe-stacks \
+            --stack-name "${STACK_PREFIX}-data" \
+            --region "$REGION" \
+            --query "Stacks[0].Outputs[?OutputKey=='DeploymentArtifactsBucketName'].OutputValue | [0]" \
+            --output text)
+
+          if [[ -z "$BUCKET" || "$BUCKET" == "None" ]]; then
+            echo "Deployment artifacts bucket not found."
+            exit 1
+          fi
+
+          echo "artifacts_bucket=$BUCKET" >> "$GITHUB_OUTPUT"
+
       - name: Deploy observability dashboard and alarms
         env:
           REGION: ${{ steps.config.outputs.region }}
@@ -1709,32 +1730,48 @@ jobs:
           STACK_PREFIX: ${{ steps.config.outputs.stack_prefix }}
           PROJECT_NAME: ${{ steps.config.outputs.project_name }}
           ALARM_EMAIL: ${{ secrets.EMAIL }}
+          ARTIFACTS_BUCKET: ${{ steps.data.outputs.artifacts_bucket }}
         run: |
           set -euo pipefail
+
+          if [[ -z "$ARTIFACTS_BUCKET" ]]; then
+            echo "ARTIFACTS_BUCKET repository variable is missing."
+            exit 1
+          fi
+
           AUTH_API_ID=$(aws cloudformation list-exports --region "$REGION" \
             --query "Exports[?Name=='${PROJECT_NAME}-${ENVIRONMENT}-AuthApiId'].Value | [0]" --output text)
+
           if [[ -z "$AUTH_API_ID" || "$AUTH_API_ID" == "None" ]]; then
-            echo "Could not find the exported AuthApiId for ${PROJECT_NAME}-${ENVIRONMENT}."
+            echo "AuthApiId export not found."
             exit 1
           fi
-          DASHBOARD_INSTANCE_ID=$(aws cloudformation describe-stacks --stack-name "${STACK_PREFIX}-dashboard" --region "$REGION" \
-            --query "Stacks[0].Outputs[?OutputKey=='DashboardInstanceId'].OutputValue | [0]" --output text)
+
+          DASHBOARD_INSTANCE_ID=$(aws cloudformation describe-stacks \
+            --stack-name "${STACK_PREFIX}-dashboard" --region "$REGION" \
+            --query "Stacks[0].Outputs[?OutputKey=='DashboardInstanceId'].OutputValue | [0]" \
+            --output text)
+
           if [[ -z "$DASHBOARD_INSTANCE_ID" || "$DASHBOARD_INSTANCE_ID" == "None" ]]; then
-            echo "Could not find DashboardInstanceId from ${STACK_PREFIX}-dashboard."
+            echo "DashboardInstanceId not found."
             exit 1
           fi
+
           PARAMS=(
             "ProjectName=$PROJECT_NAME"
             "Environment=$ENVIRONMENT"
             "AuthApiId=$AUTH_API_ID"
             "DashboardInstanceId=$DASHBOARD_INSTANCE_ID"
           )
+
           if [[ -n "$ALARM_EMAIL" ]]; then
             PARAMS+=("AlarmEmail=$ALARM_EMAIL")
           fi
+
           aws cloudformation deploy \
             --template-file cloudformation/observability.yaml \
             --stack-name "${STACK_PREFIX}-observability" \
             --parameter-overrides "${PARAMS[@]}" \
             --region "$REGION" \
+            --s3-bucket "$ARTIFACTS_BUCKET" \
             --no-fail-on-empty-changeset
