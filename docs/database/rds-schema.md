@@ -172,7 +172,7 @@ FIFO order is `(joined_at, waitlist_entry_id)`. A patient may have at most five 
 - `status` — `PENDING`, `ACCEPTED`, `REJECTED`, `EXPIRED`, or `CANCELLED`.
 - `offered_at`, `expires_at`, `responded_at`
 
-An offer provides a 15-minute exclusive hold by default. The hold is represented by `slots.active_hold_count`; an offer record alone is not enough to reserve capacity. Offer acceptance, decline and expiry must update the offer, waitlist entry, slot counters and transactional outbox consistently.
+An offer provides a 15-minute exclusive hold for one patient by default. Multiple offers may be pending for one slot, with each offer backed by one unit in `slots.active_hold_count`; the locked slot's `booked_count + active_hold_count` must never exceed capacity. Offer acceptance, decline and expiry must update the offer, waitlist entry, slot counters and transactional outbox consistently. The promotion worker offers available seats to eligible waiters in FIFO order until capacity is held or no waiters remain.
 
 ## 6. Health camps
 

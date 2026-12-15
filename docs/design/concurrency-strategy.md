@@ -43,13 +43,12 @@ This is an intentional project architecture decision. It differs from a design t
 
 Waitlist entries and offers are stored in MySQL. The slot row is locked before the worker selects the first eligible waiter by `joined_at, waitlist_entry_id`.
 
-1. Confirm the slot is future, open and has available capacity.
-2. Confirm no live pending offer already owns a hold for that slot.
-3. Lock the oldest `WAITING` entry.
-4. Increment `active_hold_count`, transition the entry to `OFFERED`, create a `PENDING` offer with the SSM-configured expiry, and write the inventory/domain outbox records in one transaction.
-5. The regular booking path counts `booked_count + active_hold_count`, so the held seat is not bookable.
-6. Acceptance converts one active hold to one booked seat and inserts the appointment in one transaction.
-7. Decline/leave/expiry transitions the offer once, decrements the hold once, and emits `SlotSeatFreed` so the next FIFO candidate can be promoted.
+1. Lock the slot row and confirm the slot is future, open and has available capacity.
+2. While capacity remains, lock the oldest eligible `WAITING` entry by `joined_at, waitlist_entry_id`.
+3. For each eligible entry, increment `active_hold_count`, transition the entry to `OFFERED`, create a `PENDING` offer with the SSM-configured expiry, and write the inventory/domain outbox records in the same transaction. Multiple offers may be pending for one slot, but each offer reserves a distinct seat and is sent to one patient.
+4. The regular booking path counts `booked_count + active_hold_count`, so offered seats are not publicly bookable.
+5. Acceptance converts one active hold to one booked seat and inserts the appointment in one transaction.
+6. Decline/leave/expiry transitions that offer once, decrements its hold once, and emits `SlotSeatFreed`. The promotion worker fills all currently free capacity for eligible FIFO waiters.
 
 TTL is cleanup only. The expiry sweeper compares `expires_at` with the current time and performs the SQL state/capacity transition.
 

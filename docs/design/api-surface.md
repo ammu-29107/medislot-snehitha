@@ -77,7 +77,7 @@ The blackout-date collection uses POST to create and DELETE by identifier to rem
 | POST | `/waitlist-offers/{offerId}/accept` | PATIENT | Accept own active offer and convert the hold into an appointment |
 | POST | `/waitlist-offers/{offerId}/decline` | PATIENT | Decline own active offer and release its hold |
 
-Waitlist offers are exclusive for the SSM-configured hold duration (default 15 minutes). A patient may have at most five active waitlist entries. Promotion is FIFO by `joined_at` and entry ID. The expiry sweeper performs the actual state/capacity transition; DynamoDB TTL is not used as the expiry trigger.
+Each waitlist offer gives one patient an exclusive seat hold for the SSM-configured duration (default 15 minutes); multiple offers may be pending for a slot, up to its remaining capacity. Promotion is FIFO by `joined_at` and entry ID, and the worker offers all currently free seats it can fill. A patient cannot join a waitlist while the slot has publicly bookable capacity. The expiry sweeper performs the actual state/capacity transition; DynamoDB TTL is not used as the expiry trigger.
 
 ## 7. Health-camp operations
 

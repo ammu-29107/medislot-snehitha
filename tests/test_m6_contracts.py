@@ -27,10 +27,24 @@ def test_waitlist_has_fifo_exclusive_hold_and_expiry_contracts():
     maintenance = read("src/appointments/appointment_maintenance/app.py")
     assert "ORDER BY joined_at,waitlist_entry_id LIMIT 1 FOR UPDATE" in maintenance
     assert "active_hold_count=active_hold_count+1" in maintenance
+    assert "while booked_count + active_hold_count < capacity:" in maintenance
+    assert "live offer already exists" not in maintenance
     assert "def expire_offers" in maintenance
     assert "waitlist/max_active_per_patient" in api
     assert "waitlist/hold_minutes" in maintenance
     assert "status='DECLINED'" in api
+
+
+def test_waitlist_join_serializes_with_cancellation_and_requires_full_capacity():
+    api = read("src/appointments/api/app.py")
+    maintenance = read("src/appointments/appointment_maintenance/app.py")
+    join_start = api.index("def join_waitlist")
+    join_end = api.index("\ndef leave_waitlist", join_start)
+    join_waitlist = api[join_start:join_end]
+    assert "FROM slots WHERE slot_id=%s FOR UPDATE" in join_waitlist
+    assert "slot currently has bookable capacity" in join_waitlist
+    assert '"SlotSeatFreed"' in api
+    assert 'if event_type in ("SlotSeatFreed"' in maintenance
 
 
 def test_notifications_use_outbox_sqs_ses_dashboard_and_deterministic_reminders():
