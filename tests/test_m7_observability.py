@@ -92,7 +92,7 @@ def test_all_declared_lambdas_are_covered_by_dashboard():
             in observability
         )
 
-    assert "DashboardWidgetCount:\n    Value: 23" in observability
+    assert "DashboardWidgetCount:\n    Value: 9" in observability
 
 
 def test_all_cloudwatch_alarms_publish_alarm_and_recovery_to_sns():

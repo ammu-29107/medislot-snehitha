@@ -737,7 +737,12 @@ def mark_appointment_no_show(cursor, appointment_id, doctor_id):
 
 
 def cancel_doctor_slot(
-    cursor, slot_id, doctor_id, reason, final_status="CANCELLED"
+    cursor,
+    slot_id,
+    doctor_id,
+    reason,
+    final_status="CANCELLED",
+    closure_reason=None,
 ):
     now = now_ist()
     if final_status not in ("CANCELLED", "BLOCKED"):
@@ -778,6 +783,11 @@ def cancel_doctor_slot(
             409,
             "Slot booking count does not match confirmed appointments. "
             "Refresh the schedule and resolve the inventory mismatch before proceeding.",
+        )
+    if final_status == "BLOCKED" and appointments:
+        raise ApiError(
+            409,
+            "Only an unbooked slot can be blocked. Use Cancel booked slot for confirmed appointments.",
         )
 
     cancelled = []
@@ -871,7 +881,11 @@ def cancel_doctor_slot(
             (now, *waitlist_ids),
         )
 
-    closure_reason = "BLACKOUT" if final_status == "BLOCKED" else "DOCTOR_CANCELLED"
+    if closure_reason is None:
+        closure_reason = (
+            "BLACKOUT" if final_status == "BLOCKED"
+            else "DOCTOR_CANCELLED"
+        )
     cursor.execute(
         """
         UPDATE slots
@@ -1714,6 +1728,32 @@ def handler(event, context):
                 "status": "CANCELLED",
                 "appointments_cancelled": cancelled,
                 "count": len(cancelled),
+            })
+
+        if method == "POST" and path.startswith("/doctors/me/slots/") and path.endswith("/block"):
+            if role != "DOCTOR":
+                raise ApiError(403, "Doctor role required")
+            slot_id = parse_id(path.split("/")[-2], "slotId")
+            data = get_body(event)
+            reason = data.get("reason") or "Blocked by doctor"
+            if not isinstance(reason, str) or len(reason) > 500:
+                raise ApiError(400, "reason must be a string of at most 500 characters")
+            connection = get_connection()
+            with connection.cursor() as cursor:
+                blocked_appointments = cancel_doctor_slot(
+                    cursor,
+                    slot_id,
+                    int(user_id),
+                    reason,
+                    final_status="BLOCKED",
+                    closure_reason="DOCTOR_BLOCKED",
+                )
+            connection.commit()
+            return response(200, {
+                "slot_id": slot_id,
+                "status": "BLOCKED",
+                "appointments_cancelled": blocked_appointments,
+                "count": len(blocked_appointments),
             })
 
         if method == "POST" and path.startswith("/appointments/") and path.endswith("/reschedule"):
