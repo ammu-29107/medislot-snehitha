@@ -78,7 +78,7 @@ jobs:
 
       - name: Validate CloudFormation templates
         run: |
-          cfn-lint cloudformation/network.yaml cloudformation/data.yaml cloudformation/auth.yaml cloudformation/doctor.yaml cloudformation/patient.yaml cloudformation/dashboard.yaml cloudformation/appointments.yaml
+          cfn-lint cloudformation/network.yaml cloudformation/data.yaml cloudformation/auth.yaml cloudformation/doctor.yaml cloudformation/patient.yaml cloudformation/dashboard.yaml cloudformation/appointments.yaml cloudformation/observability.yaml
 
       - name: Scan repository for secrets
         uses: gitleaks/gitleaks-action@v2
@@ -738,7 +738,7 @@ jobs:
   deploy-doctor:
     name: Package and deploy doctor APIs
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    needs: deploy-auth
+    needs: [deploy-auth, deploy-appointments]
     runs-on: ubuntu-latest
 
     permissions:
@@ -1297,7 +1297,7 @@ jobs:
   deploy-appointments:
     name: Package and deploy appointment APIs
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    needs: deploy-data
+    needs: [deploy-data, deploy-auth]
     runs-on: ubuntu-latest
 
     permissions:
@@ -1570,18 +1570,20 @@ jobs:
           APPOINTMENT_MAINTENANCE_KEY: ${{ steps.appointment_maintenance_package.outputs.appointment_maintenance_key }}
           APPOINTMENT_NOTIFICATIONS_KEY: ${{ steps.appointment_notifications_package.outputs.appointment_notifications_key }}
           NOTIFICATION_DISPATCH_TABLE: ${{ steps.data.outputs.notification_dispatch_table }}
-          SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}
+          EMAIL: ${{ secrets.EMAIL }}
         run: |
           set -euo pipefail
 
-          if [[ -z "$SES_FROM_EMAIL" ]]; then
-            echo "Repository variable SES_FROM_EMAIL is required (CloudFormation will create the SES identity)."
+          if [[ -z "$EMAIL" ]]; then
+            echo "Repository secret EMAIL is required (CloudFormation will create the SES identity and SNS topic)."
             exit 1
           fi
 
           aws cloudformation deploy \
             --template-file cloudformation/appointments.yaml \
             --stack-name "${STACK_PREFIX}-appointments" \
+            --s3-bucket "$ARTIFACTS_BUCKET" \
+            --s3-prefix cloudformation/appointments \
             --parameter-overrides \
               ProjectName="$PROJECT_NAME" \
               Environment="$ENVIRONMENT" \
@@ -1598,7 +1600,7 @@ jobs:
               AppointmentMaintenanceCodeKey="$APPOINTMENT_MAINTENANCE_KEY" \
               AppointmentNotificationsCodeKey="$APPOINTMENT_NOTIFICATIONS_KEY" \
               NotificationDispatchTableName="$NOTIFICATION_DISPATCH_TABLE" \
-              SesFromEmail="$SES_FROM_EMAIL" \
+              SesFromEmail="$EMAIL" \
             --region "$REGION" \
             --capabilities CAPABILITY_NAMED_IAM \
             --no-fail-on-empty-changeset
@@ -1664,3 +1666,92 @@ jobs:
           fi
           cat "$RESPONSE_FILE"
           echo "Legacy appointment status contraction completed."
+
+  deploy-observability:
+    name: Deploy MediSlot observability stack
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs:
+      - deploy-appointments
+      - deploy-dashboard
+      - deploy-auth
+      - deploy-doctor
+      - deploy-patient
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read deployment configuration
+        id: config
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "region=$(jq -r '.AWSRegion' config.json)" >> "$GITHUB_OUTPUT"
+          echo "environment=$(jq -r '.Environment' config.json)" >> "$GITHUB_OUTPUT"
+          echo "stack_prefix=$(jq -r '.StackPrefix' config.json)" >> "$GITHUB_OUTPUT"
+          echo "project_name=$(jq -r '.ProjectName' config.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ steps.config.outputs.region }}
+
+      - name: Read deployment artifacts bucket
+        id: data
+        shell: bash
+        env:
+          STACK_PREFIX: ${{ steps.config.outputs.stack_prefix }}
+          REGION: ${{ steps.config.outputs.region }}
+        run: |
+          set -euo pipefail
+          BUCKET=$(aws cloudformation describe-stacks \
+            --stack-name "${STACK_PREFIX}-data" \
+            --region "$REGION" \
+            --query "Stacks[0].Outputs[?OutputKey=='DeploymentArtifactsBucketName'].OutputValue | [0]" \
+            --output text)
+
+          if [[ -z "$BUCKET" || "$BUCKET" == "None" ]]; then
+            echo "Deployment artifacts bucket not found."
+            exit 1
+          fi
+
+          echo "artifacts_bucket=$BUCKET" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy observability dashboard and alarms
+        env:
+          REGION: ${{ steps.config.outputs.region }}
+          ENVIRONMENT: ${{ steps.config.outputs.environment }}
+          STACK_PREFIX: ${{ steps.config.outputs.stack_prefix }}
+          PROJECT_NAME: ${{ steps.config.outputs.project_name }}
+          ALARM_EMAIL: ${{ secrets.EMAIL }}
+          ARTIFACTS_BUCKET: ${{ steps.data.outputs.artifacts_bucket }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$ARTIFACTS_BUCKET" ]]; then
+            echo "Deployment artifacts bucket is missing."
+            exit 1
+          fi
+
+          PARAMS=(
+            "ProjectName=$PROJECT_NAME"
+            "Environment=$ENVIRONMENT"
+          )
+
+          if [[ -n "$ALARM_EMAIL" ]]; then
+            PARAMS+=("AlarmEmail=$ALARM_EMAIL")
+          fi
+
+          aws cloudformation deploy \
+            --template-file cloudformation/observability.yaml \
+            --stack-name "${STACK_PREFIX}-observability" \
+            --parameter-overrides "${PARAMS[@]}" \
+            --region "$REGION" \
+            --s3-bucket "$ARTIFACTS_BUCKET" \
+            --no-fail-on-empty-changeset

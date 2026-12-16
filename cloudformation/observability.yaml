@@ -1,0 +1,663 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: MediSlot environment-scoped operations dashboard, service alarms and SNS notifications.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: medislot
+  Environment:
+    Type: String
+    Default: dev
+  AlarmEmail:
+    Type: String
+    Default: ''
+    Description: Set GitHub secret EMAIL to subscribe an operator email; SNS requires email confirmation.
+  AuthApiId:
+    Type: String
+    Description: API Gateway HTTP API ID exported by the authentication stack.
+  DashboardInstanceId:
+    Type: String
+    Description: EC2 instance ID of the MediSlot Flask dashboard host.
+
+Conditions:
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
+
+Resources:
+  OperationsAlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${ProjectName}-${Environment}-operations-alerts'
+      DisplayName: !Sub '${ProjectName}-${Environment} MediSlot Operations Alerts'
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  OperationsAlarmEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+      TopicArn: !Ref OperationsAlarmTopic
+  AlarmAppointmentsErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-appointments-errors'
+      AlarmDescription: 'appointments Lambda has one or more invocation errors in a 5-minute period.'
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+          - Name: FunctionName
+            Value: !Sub '${ProjectName}-${Environment}-appointments'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmOutboxPublisherErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-outbox-publisher-errors'
+      AlarmDescription: 'outbox-publisher Lambda has one or more invocation errors in a 5-minute period.'
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+          - Name: FunctionName
+            Value: !Sub '${ProjectName}-${Environment}-outbox-publisher'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmInventoryProjectorErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-inventory-projector-errors'
+      AlarmDescription: 'inventory-projector Lambda has one or more invocation errors in a 5-minute period.'
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+          - Name: FunctionName
+            Value: !Sub '${ProjectName}-${Environment}-inventory-projector'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmRescheduleWorkerErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-reschedule-worker-errors'
+      AlarmDescription: 'reschedule-worker Lambda has one or more invocation errors in a 5-minute period.'
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+          - Name: FunctionName
+            Value: !Sub '${ProjectName}-${Environment}-reschedule-worker'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmAppointmentMaintenanceErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-appointment-maintenance-errors'
+      AlarmDescription: 'appointment-maintenance Lambda has one or more invocation errors in a 5-minute period.'
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+          - Name: FunctionName
+            Value: !Sub '${ProjectName}-${Environment}-appointment-maintenance'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmSlotMaterialiserErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-slot-materialiser-errors'
+      AlarmDescription: 'slot-materialiser Lambda has one or more invocation errors in a 5-minute period.'
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+          - Name: FunctionName
+            Value: !Sub '${ProjectName}-${Environment}-slot-materialiser'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmPatientPortalErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-patient-portal-errors'
+      AlarmDescription: 'patient-portal Lambda has one or more invocation errors in a 5-minute period.'
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+          - Name: FunctionName
+            Value: !Sub '${ProjectName}-${Environment}-patient-portal'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmApi5Xx:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-api-5xx'
+      AlarmDescription: 'HTTP API server errors exceeded the configured threshold.'
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+          - Name: ApiId
+            Value: !Sub '${AuthApiId}'
+          - Name: Stage
+            Value: '$default'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmApiLatencyP90:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-api-latency-p90'
+      AlarmDescription: 'HTTP API p90 end-to-end latency exceeds 2,000 ms for two consecutive 5-minute periods.'
+      Namespace: AWS/ApiGateway
+      MetricName: Latency
+      Dimensions:
+          - Name: ApiId
+            Value: !Sub '${AuthApiId}'
+          - Name: Stage
+            Value: '$default'
+      ExtendedStatistic: p90
+
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 2000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmEventbridgeNotificationEventsFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-eventbridge-notification-events-failed'
+      AlarmDescription: 'EventBridge rule had one or more failed target invocations.'
+      Namespace: AWS/Events
+      MetricName: FailedInvocations
+      Dimensions:
+          - Name: RuleName
+            Value: !Sub '${ProjectName}-${Environment}-notification-events'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmEventbridgeWaitlistPromotionFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-eventbridge-waitlist-promotion-failed'
+      AlarmDescription: 'EventBridge rule had one or more failed target invocations.'
+      Namespace: AWS/Events
+      MetricName: FailedInvocations
+      Dimensions:
+          - Name: RuleName
+            Value: !Sub '${ProjectName}-${Environment}-waitlist-promotion'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmSqsNotificationsDlqMessages:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-sqs-notifications-dlq-messages'
+      AlarmDescription: 'A dead-letter queue contains one or more visible messages requiring investigation.'
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+          - Name: QueueName
+            Value: !Sub '${ProjectName}-${Environment}-notifications-dlq'
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmSqsWaitlistPromotionDlqMessages:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-sqs-waitlist-promotion-dlq-messages'
+      AlarmDescription: 'A dead-letter queue contains one or more visible messages requiring investigation.'
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+          - Name: QueueName
+            Value: !Sub '${ProjectName}-${Environment}-waitlist-promotion-dlq'
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmSqsNotificationsOldest:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-sqs-notifications-oldest'
+      AlarmDescription: 'Notification queue oldest message age exceeds five minutes.'
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions:
+          - Name: QueueName
+            Value: !Sub '${ProjectName}-${Environment}-notifications'
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 300
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmRdsCpuHigh:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-rds-cpu-high'
+      AlarmDescription: 'RDS CPU is >=80% for 10 minutes.'
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions:
+          - Name: DBInstanceIdentifier
+            Value: !Sub '${ProjectName}-${Environment}-mysql'
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmRdsFreeStorageLow:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-rds-free-storage-low'
+      AlarmDescription: 'RDS free storage is below 5 GiB.'
+      Namespace: AWS/RDS
+      MetricName: FreeStorageSpace
+      Dimensions:
+          - Name: DBInstanceIdentifier
+            Value: !Sub '${ProjectName}-${Environment}-mysql'
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 5368709120
+      ComparisonOperator: LessThanThreshold
+      Unit: Bytes
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmRdsFreeableMemoryLow:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-rds-freeable-memory-low'
+      AlarmDescription: 'RDS freeable memory is below 256 MiB.'
+      Namespace: AWS/RDS
+      MetricName: FreeableMemory
+      Dimensions:
+          - Name: DBInstanceIdentifier
+            Value: !Sub '${ProjectName}-${Environment}-mysql'
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 268435456
+      ComparisonOperator: LessThanThreshold
+      Unit: Bytes
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmStepfunctionsRescheduleFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-stepfunctions-reschedule-failed'
+      AlarmDescription: 'Reschedule saga execution failed.'
+      Namespace: AWS/States
+      MetricName: ExecutionsFailed
+      Dimensions:
+          - Name: StateMachineArn
+            Value: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${ProjectName}-${Environment}-reschedule-saga'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmStepfunctionsRescheduleTimedOut:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-stepfunctions-reschedule-timed-out'
+      AlarmDescription: 'Reschedule saga execution timed out.'
+      Namespace: AWS/States
+      MetricName: ExecutionsTimedOut
+      Dimensions:
+          - Name: StateMachineArn
+            Value: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${ProjectName}-${Environment}-reschedule-saga'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmSesBounce:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-ses-bounce'
+      AlarmDescription: 'SES bounce event count reached five in a 5-minute period; investigate sender reputation and recipient quality.'
+      Namespace: AWS/SES
+      MetricName: Bounce
+      Dimensions:
+          - Name: ConfigurationSet
+            Value: !Sub '${ProjectName}-${Environment}-ses-events'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmSesComplaint:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-ses-complaint'
+      AlarmDescription: 'SES complaint event count is above zero; investigate sender reputation and recipient quality.'
+      Namespace: AWS/SES
+      MetricName: Complaint
+      Dimensions:
+          - Name: ConfigurationSet
+            Value: !Sub '${ProjectName}-${Environment}-ses-events'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmRescheduleRecoveryManualReview:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-reschedule-manual-review'
+      AlarmDescription: 'A reschedule recovery operation entered MANUAL_REVIEW and needs operator action.'
+      Namespace: MediSlot
+      MetricName: RescheduleRecoveryManualReview
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  RdsHealthEventsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-rds-health-events'
+      Description: Forward RDS availability, failure, failover and recovery events to operations SNS.
+      State: ENABLED
+      EventPattern:
+        source: [aws.rds]
+        detail-type: [RDS DB Instance Event]
+        detail:
+          EventCategories: [availability, failure, failover, recovery]
+      Targets:
+        - Id: OperationsAlarmTopic
+          Arn: !Ref OperationsAlarmTopic
+
+  AwsHealthEventsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-aws-health-events'
+      Description: Forward account-specific AWS Health service events for this region to MediSlot operations SNS.
+      State: ENABLED
+      EventPattern:
+        source: [aws.health]
+        detail-type: [AWS Health Event]
+        detail:
+          eventScopeCode: [ACCOUNT_SPECIFIC]
+      Targets:
+        - Id: OperationsAlarmTopic
+          Arn: !Ref OperationsAlarmTopic
+
+  OperationsAlarmTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref OperationsAlarmTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowEventBridgeRdsHealthEvents
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref OperationsAlarmTopic
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt RdsHealthEventsRule.Arn
+          - Sid: AllowCloudWatchAlarmNotifications
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref OperationsAlarmTopic
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${ProjectName}-${Environment}-*'
+          - Sid: AllowAwsHealthEventNotifications
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref OperationsAlarmTopic
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt AwsHealthEventsRule.Arn
+
+  AlarmSnsPatientNotificationsFailures:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-sns-patient-notifications-delivery-failures'
+      AlarmDescription: 'SNS topic patient-notifications reported one or more failed deliveries.'
+      Namespace: AWS/SNS
+      MetricName: NumberOfNotificationsFailed
+      Dimensions:
+        - Name: TopicName
+          Value: !Sub '${ProjectName}-${Environment}-patient-notifications'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmSnsDoctorNotificationsFailures:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-sns-doctor-notifications-delivery-failures'
+      AlarmDescription: 'SNS topic doctor-notifications reported one or more failed deliveries.'
+      Namespace: AWS/SNS
+      MetricName: NumberOfNotificationsFailed
+      Dimensions:
+        - Name: TopicName
+          Value: !Sub '${ProjectName}-${Environment}-doctor-notifications'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmDdbSlotInventoryReadThrottles:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-dynamodb-slot-inventory-read-throttles'
+      AlarmDescription: 'DynamoDB slot-inventory has one or more read throttles.'
+      Namespace: AWS/DynamoDB
+      MetricName: ReadThrottleEvents
+      Dimensions:
+        - Name: TableName
+          Value: !Sub '${ProjectName}-${Environment}-slot-inventory'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmDdbSlotInventoryWriteThrottles:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-dynamodb-slot-inventory-write-throttles'
+      AlarmDescription: 'DynamoDB slot-inventory has one or more write throttles.'
+      Namespace: AWS/DynamoDB
+      MetricName: WriteThrottleEvents
+      Dimensions:
+        - Name: TableName
+          Value: !Sub '${ProjectName}-${Environment}-slot-inventory'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmSqsSchedulerDlqMessages:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-sqs-scheduler-dlq-messages'
+      AlarmDescription: 'EventBridge Scheduler retry-exhausted invocations are waiting in the scheduler DLQ.'
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !Sub '${ProjectName}-${Environment}-scheduler-dlq'
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmDashboardEc2StatusCheck:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-ec2-dashboard-status-check-failed'
+      AlarmDescription: 'The MediSlot dashboard EC2 instance failed an EC2 instance or system status check.'
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed
+      Dimensions:
+        - Name: InstanceId
+          Value: !Ref DashboardInstanceId
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+
+  OperationsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub '${ProjectName}-${Environment}-operations'
+      DashboardBody: !Sub |
+        {"widgets":[{"type":"metric","x":0,"y":0,"width":12,"height":6,"properties":{"title":"API health — requests, 5xx errors and p90 latency","region":"${AWS::Region}","view":"timeSeries","stacked":false,"period":300,"metrics":[["AWS/ApiGateway","Count","ApiId","${AuthApiId}","Stage","$default"],["AWS/ApiGateway","5xx","ApiId","${AuthApiId}","Stage","$default"],["AWS/ApiGateway","Latency","ApiId","${AuthApiId}","Stage","$default",{"stat":"p90"}]]}},{"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{"title":"Lambda health — invocations, errors and throttles","region":"${AWS::Region}","view":"timeSeries","stacked":false,"period":300,"metrics":[["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-appointments"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-outbox-publisher"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-inventory-projector"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-reschedule-worker"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-appointment-maintenance"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-appointment-notifications"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-auth-register"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-auth"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-authorizer"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-auth-profile"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-doctor-profile"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-consultation-types"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-scheduling"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-availability"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-doctor-day-view"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-slot-maintenance"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-slot-materialiser"],[".","Errors",".","."],[".","Throttles",".","."],["AWS/Lambda","Invocations","FunctionName","${ProjectName}-${Environment}-patient-portal"],[".","Errors",".","."],[".","Throttles",".","."]]}},{"type":"metric","x":0,"y":6,"width":12,"height":6,"properties":{"title":"RDS health — CPU, free storage and freeable memory","region":"${AWS::Region}","view":"timeSeries","stacked":false,"period":300,"metrics":[["AWS/RDS","CPUUtilization","DBInstanceIdentifier","${ProjectName}-${Environment}-mysql"],["AWS/RDS","FreeStorageSpace","DBInstanceIdentifier","${ProjectName}-${Environment}-mysql"],["AWS/RDS","FreeableMemory","DBInstanceIdentifier","${ProjectName}-${Environment}-mysql"]]}},{"type":"metric","x":12,"y":6,"width":12,"height":6,"properties":{"title":"DynamoDB — slot inventory capacity and throttles","region":"${AWS::Region}","view":"timeSeries","stacked":false,"period":300,"metrics":[["AWS/DynamoDB","ConsumedReadCapacityUnits","TableName","${ProjectName}-${Environment}-slot-inventory"],[".","ConsumedWriteCapacityUnits",".","."],["AWS/DynamoDB","ReadThrottleEvents","TableName","${ProjectName}-${Environment}-slot-inventory"],[".","WriteThrottleEvents",".","."]]}},{"type":"metric","x":0,"y":12,"width":12,"height":6,"properties":{"title":"Queue health — backlog, dead-letter depth and oldest message","region":"${AWS::Region}","view":"timeSeries","stacked":false,"period":300,"metrics":[["AWS/SQS","ApproximateNumberOfMessagesVisible","QueueName","${ProjectName}-${Environment}-notifications"],[".","ApproximateAgeOfOldestMessage",".","."],["AWS/SQS","ApproximateNumberOfMessagesVisible","QueueName","${ProjectName}-${Environment}-notifications-dlq"],[".","ApproximateAgeOfOldestMessage",".","."],["AWS/SQS","ApproximateNumberOfMessagesVisible","QueueName","${ProjectName}-${Environment}-waitlist-promotion-dlq"],[".","ApproximateAgeOfOldestMessage",".","."],["AWS/SQS","ApproximateNumberOfMessagesVisible","QueueName","${ProjectName}-${Environment}-scheduler-dlq"],[".","ApproximateAgeOfOldestMessage",".","."]]}},{"type":"metric","x":12,"y":12,"width":12,"height":6,"properties":{"title":"Reschedule saga — started, succeeded, failed and timed out","region":"${AWS::Region}","view":"timeSeries","stacked":false,"period":300,"metrics":[["AWS/States","ExecutionsStarted","StateMachineArn","arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${ProjectName}-${Environment}-reschedule-saga"],[".","ExecutionsSucceeded",".","."],[".","ExecutionsFailed",".","."],[".","ExecutionsTimedOut",".","."],[".","ExecutionsAborted",".","."]]}},{"type":"metric","x":0,"y":18,"width":12,"height":6,"properties":{"title":"Notification health — SES delivery and SNS failures","region":"${AWS::Region}","view":"timeSeries","stacked":false,"period":300,"metrics":[["AWS/SES","Send","ConfigurationSet","${ProjectName}-${Environment}-ses-events"],["AWS/SES","Delivery","ConfigurationSet","${ProjectName}-${Environment}-ses-events"],["AWS/SES","Bounce","ConfigurationSet","${ProjectName}-${Environment}-ses-events"],["AWS/SES","Complaint","ConfigurationSet","${ProjectName}-${Environment}-ses-events"],["AWS/SNS","NumberOfNotificationsFailed","TopicName","${ProjectName}-${Environment}-patient-notifications"],["AWS/SNS","NumberOfNotificationsFailed","TopicName","${ProjectName}-${Environment}-doctor-notifications"]]}},{"type":"metric","x":12,"y":18,"width":12,"height":6,"properties":{"title":"MediSlot business operations — notifications, waitlist and reschedules","region":"${AWS::Region}","view":"timeSeries","stacked":false,"period":300,"metrics":[["MediSlot","NotificationsDispatched"],["MediSlot","WaitlistPromotions"],["MediSlot","RescheduleRecoveryManualReview"],["MediSlot","ReschedulesSucceeded"],["MediSlot","ReschedulesCompensated"]]}},{"type":"metric","x":0,"y":24,"width":24,"height":6,"properties":{"title":"Infrastructure health — dashboard EC2 CPU and status checks","region":"${AWS::Region}","view":"timeSeries","stacked":false,"period":300,"metrics":[["AWS/EC2","CPUUtilization","InstanceId","${DashboardInstanceId}"],[".","StatusCheckFailed",".","."],[".","StatusCheckFailed_Instance",".","."],[".","StatusCheckFailed_System",".","."]]}}]}
+Outputs:
+  OperationsDashboardName:
+    Description: Environment-scoped CloudWatch operations dashboard name.
+    Value: !Ref OperationsDashboard
+  OperationsAlarmTopicArn:
+    Description: SNS topic receiving alarm state-change notifications.
+    Value: !Ref OperationsAlarmTopic
+  AlarmCount:
+    Description: Number of retained actionable CloudWatch alarms declared in this template.
+    Value: 28
+  DashboardWidgetCount:
+    Value: 9

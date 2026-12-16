@@ -29,17 +29,26 @@ DB_NAME = os.getenv("DB_NAME", "medislot")
 DB_USER = os.environ["DB_USER"]
 DB_PASSWORD_PARAMETER = os.environ["DB_PASSWORD_PARAMETER"]
 DISPATCH_TABLE = os.environ["NOTIFICATION_DISPATCH_TABLE"]
-SES_FROM_EMAIL = os.environ["SES_FROM_EMAIL"]
+EMAIL = os.environ["EMAIL"]
 SES_CONFIGURATION_SET = os.getenv("SES_CONFIGURATION_SET")
 DISPATCH_TABLE_OBJ = dynamodb.Table(DISPATCH_TABLE)
 IST = ZoneInfo("Asia/Kolkata")
 
 
 def metric(name, value=1):
-    cloudwatch.put_metric_data(
-        Namespace="MediSlot",
-        MetricData=[{"MetricName": name, "Value": float(value), "Unit": "Count"}],
-    )
+    try:
+        cloudwatch.put_metric_data(
+            Namespace="MediSlot",
+            MetricData=[
+                {
+                    "MetricName": name,
+                    "Value": float(value),
+                    "Unit": "Count",
+                }
+            ],
+        )
+    except Exception:
+        logger.exception("Could not publish CloudWatch metric %s", name)
 
 def now_ist():
     return datetime.now(IST).replace(tzinfo=None)
@@ -58,7 +67,7 @@ def db():
     password = ssm.get_parameter(Name=DB_PASSWORD_PARAMETER, WithDecryption=True)["Parameter"]["Value"]
     return pymysql.connect(
         host=DB_HOST, user=DB_USER, password=password, database=DB_NAME,
-        port=3306, cursorclass=pymysql.cursors.DictCursor,
+        port=int(os.getenv("DB_PORT", "3306")), cursorclass=pymysql.cursors.DictCursor,
         connect_timeout=5, read_timeout=25, write_timeout=25,
         autocommit=False, charset="utf8mb4",
     )
@@ -233,10 +242,11 @@ def send_custom_email(recipient_email, recipient_name, role, event_type, payload
             },
         }
     }
-    args = {"FromEmailAddress": SES_FROM_EMAIL, "Destination": {"ToAddresses": [recipient_email]},
+    args = {"FromEmailAddress": EMAIL, "Destination": {"ToAddresses": [recipient_email]},
             "Content": content}
     if SES_CONFIGURATION_SET:
         args["ConfigurationSetName"] = SES_CONFIGURATION_SET
+        args["EmailTags"] = [{"Name": "ConfigurationSet", "Value": SES_CONFIGURATION_SET}]
     ses.send_email(**args)
     return True
 

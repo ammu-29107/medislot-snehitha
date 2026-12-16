@@ -218,3 +218,19 @@ def test_patient_reschedule_operation_status_page(monkeypatch):
     response = _client("PATIENT").get(f"/patient/reschedule-operations/{operation_id}")
     assert response.status_code == 200
     assert b"rescheduled successfully" in response.data
+
+
+
+def test_doctor_block_unbooked_slot_route(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        dashboard_module, "call_doctor_api",
+        lambda method, path, **kwargs: (calls.append((method, path, kwargs)) or ({"status": "BLOCKED"}, 200)),
+    )
+    response = _client("DOCTOR").post("/doctor/slots/78/block", data={
+        "schedule_date": "2026-11-25", "calendar_view": "day",
+        "csrf_token": "csrf-test-token",
+    })
+    assert response.status_code == 302
+    assert calls[0][0:2] == ("POST", "/doctors/me/slots/78/block")
+    assert calls[0][2]["json"]["reason"] == "Blocked by doctor"

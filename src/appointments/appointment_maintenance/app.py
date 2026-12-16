@@ -26,10 +26,19 @@ IST = ZoneInfo("Asia/Kolkata")
 
 
 def metric(name, value=1):
-    cloudwatch.put_metric_data(
-        Namespace="MediSlot",
-        MetricData=[{"MetricName": name, "Value": float(value), "Unit": "Count"}],
-    )
+    try:
+        cloudwatch.put_metric_data(
+            Namespace="MediSlot",
+            MetricData=[
+                {
+                    "MetricName": name,
+                    "Value": float(value),
+                    "Unit": "Count",
+                }
+            ],
+        )
+    except Exception:
+        logger.exception("Could not publish CloudWatch metric %s", name)
 
 def now_ist():
     return datetime.now(IST).replace(tzinfo=None)
@@ -48,7 +57,7 @@ def db():
     password = ssm.get_parameter(Name=DB_PASSWORD_PARAMETER, WithDecryption=True)["Parameter"]["Value"]
     return pymysql.connect(
         host=DB_HOST, user=DB_USER, password=password, database=DB_NAME,
-        port=3306, cursorclass=pymysql.cursors.DictCursor,
+        port=int(os.getenv("DB_PORT", "3306")), cursorclass=pymysql.cursors.DictCursor,
         connect_timeout=5, read_timeout=25, write_timeout=25,
         autocommit=False, charset="utf8mb4",
     )
@@ -72,7 +81,7 @@ def insert_outbox(cur, aggregate_id, event_type, payload, aggregate_type="SLOT")
 
 
 def promote_next(slot_id):
-    """Atomically reserve one seat for the oldest eligible waiter."""
+    """Reserve every available seat for the oldest eligible waiters."""
     hold_minutes = setting("waitlist/hold_minutes", 15)
     connection = db()
     try:
@@ -82,56 +91,55 @@ def promote_next(slot_id):
             if not slot or slot["status"] != "OPEN" or slot["start_at"] <= now_ist():
                 connection.commit()
                 return {"status": "SKIPPED", "reason": "slot unavailable"}
-            if int(slot["booked_count"]) + int(slot["active_hold_count"]) >= int(slot["capacity"]):
+            booked_count = int(slot["booked_count"])
+            active_hold_count = int(slot["active_hold_count"])
+            capacity = int(slot["capacity"])
+            if booked_count + active_hold_count >= capacity:
                 connection.commit()
                 return {"status": "SKIPPED", "reason": "no free capacity"}
-            # A live offer owns the only hold for the newly freed seat.
-            cur.execute("""SELECT o.offer_id FROM waitlist_offers o
-                           INNER JOIN waitlist_entries w ON w.waitlist_entry_id=o.waitlist_entry_id
-                           WHERE w.slot_id=%s AND o.status='PENDING' AND o.expires_at>%s
-                           LIMIT 1 FOR UPDATE""", (slot_id, now_ist()))
-            if cur.fetchone():
-                connection.commit()
-                return {"status": "SKIPPED", "reason": "live offer already exists"}
+            offers = []
             # Discard legacy/conflicting entries where the patient has since
             # booked this exact slot. Keep selecting in FIFO order until the
             # oldest eligible waiter is found.
-            while True:
+            while booked_count + active_hold_count < capacity:
                 cur.execute("""SELECT waitlist_entry_id,patient_id FROM waitlist_entries
                                WHERE slot_id=%s AND status='WAITING'
                                ORDER BY joined_at,waitlist_entry_id LIMIT 1 FOR UPDATE""", (slot_id,))
                 entry = cur.fetchone()
                 if not entry:
-                    connection.commit()
-                    return {"status": "EMPTY"}
+                    break
                 cur.execute(
                     """SELECT appointment_id FROM appointments
                        WHERE patient_id=%s AND slot_id=%s AND status='CONFIRMED'
                        LIMIT 1 FOR UPDATE""",
                     (entry["patient_id"], slot_id),
                 )
-                if not cur.fetchone():
-                    break
-                cur.execute(
-                    """UPDATE waitlist_entries
-                       SET status='CANCELLED', cancelled_at=%s
-                       WHERE waitlist_entry_id=%s AND status='WAITING'""",
-                    (now_ist(), entry["waitlist_entry_id"]),
-                )
-            cur.execute("UPDATE slots SET active_hold_count=active_hold_count+1 WHERE slot_id=%s AND booked_count+active_hold_count<capacity", (slot_id,))
-            if cur.rowcount != 1:
-                raise RuntimeError("Slot capacity changed while promoting waitlist")
-            expires = now_ist() + timedelta(minutes=hold_minutes)
-            cur.execute("UPDATE waitlist_entries SET status='OFFERED' WHERE waitlist_entry_id=%s AND status='WAITING'", (entry["waitlist_entry_id"],))
-            if cur.rowcount != 1:
-                raise RuntimeError("Waitlist entry changed during promotion")
-            cur.execute("INSERT INTO waitlist_offers(waitlist_entry_id,status,offered_at,expires_at) VALUES(%s,'PENDING',%s,%s)", (entry["waitlist_entry_id"], now_ist(), expires))
-            offer_id = int(cur.lastrowid)
-            enqueue_inventory(cur, int(slot_id))
-            insert_outbox(cur, slot_id, "WaitlistHoldOfferIssued", {"slot_id": int(slot_id), "offer_id": offer_id, "waitlist_entry_id": int(entry["waitlist_entry_id"]), "patient_id": int(entry["patient_id"]), "expires_at": expires.isoformat()})
+                if cur.fetchone():
+                    cur.execute(
+                        """UPDATE waitlist_entries
+                           SET status='CANCELLED', cancelled_at=%s
+                           WHERE waitlist_entry_id=%s AND status='WAITING'""",
+                        (now_ist(), entry["waitlist_entry_id"]),
+                    )
+                    continue
+                cur.execute("UPDATE slots SET active_hold_count=active_hold_count+1 WHERE slot_id=%s AND booked_count+active_hold_count<capacity", (slot_id,))
+                if cur.rowcount != 1:
+                    raise RuntimeError("Slot capacity changed while promoting waitlist")
+                active_hold_count += 1
+                expires = now_ist() + timedelta(minutes=hold_minutes)
+                cur.execute("UPDATE waitlist_entries SET status='OFFERED' WHERE waitlist_entry_id=%s AND status='WAITING'", (entry["waitlist_entry_id"],))
+                if cur.rowcount != 1:
+                    raise RuntimeError("Waitlist entry changed during promotion")
+                cur.execute("INSERT INTO waitlist_offers(waitlist_entry_id,status,offered_at,expires_at) VALUES(%s,'PENDING',%s,%s)", (entry["waitlist_entry_id"], now_ist(), expires))
+                offer_id = int(cur.lastrowid)
+                enqueue_inventory(cur, int(slot_id))
+                insert_outbox(cur, slot_id, "WaitlistHoldOfferIssued", {"slot_id": int(slot_id), "offer_id": offer_id, "waitlist_entry_id": int(entry["waitlist_entry_id"]), "patient_id": int(entry["patient_id"]), "expires_at": expires.isoformat()})
+                offers.append({"offer_id": offer_id, "patient_id": int(entry["patient_id"]), "expires_at": expires.isoformat()})
         connection.commit()
-        metric("WaitlistPromotions")
-        return {"status": "OFFERED", "offer_id": offer_id, "patient_id": int(entry["patient_id"]), "expires_at": expires.isoformat()}
+        if offers:
+            metric("WaitlistPromotions", len(offers))
+            return {"status": "OFFERED", "offers": offers, **offers[0]}
+        return {"status": "EMPTY"}
     except Exception:
         connection.rollback()
         raise

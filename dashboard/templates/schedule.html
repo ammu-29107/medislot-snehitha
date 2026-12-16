@@ -62,6 +62,15 @@
             <button class="btn btn-danger btn-small" type="submit">Cancel booked slot</button>
         </form>
     {% endif %}
+    {% if slot.can_block %}
+        <form method="POST" action="{{ url_for('doctor_block_slot', slot_id=slot.slot_id) }}" class="ms-slot-cancel-form" onsubmit="return confirm('Block this unbooked slot? Patients will no longer be able to book it. No appointment or refund will be created.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="schedule_date" value="{{ selected_date }}">
+            <input type="hidden" name="calendar_view" value="{{ calendar_view }}">
+            <input type="hidden" name="reason" value="Blocked by doctor">
+            <button class="btn btn-secondary btn-small" type="submit">Block slot</button>
+        </form>
+    {% endif %}
 </article>
 {%- endmacro %}
 

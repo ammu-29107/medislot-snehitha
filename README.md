@@ -29,12 +29,10 @@ These are business-capability boundaries. Milestone numbers are not used as runt
 - M5: appointment lifecycle, refunds, slot inventory projection and dashboards (merged baseline `93ac6cf`).
 - M6: reschedule saga, FIFO waitlist and exclusive holds, asynchronous notifications, reminders, no-show sweeper and required metrics/tests.
 
-See [`docs/dashboard/milestone-5-6-implementation-checklist.md`](docs/dashboard/milestone-5-6-implementation-checklist.md) for the M5/M6 implementation checklist, regression coverage and live AWS release-verification items.
-
 
 ## SES sender identity and transactional notifications
 
-- Set the GitHub repository variable `SES_FROM_EMAIL` to the intended sender address (currently `medislot.notifications@gmail.com`).
+- Set the GitHub repository variable `EMAIL` to the intended sender address (currently `medislot.notifications@gmail.com`).
 - The appointments CloudFormation stack creates an `AWS::SES::EmailIdentity` for that address in the stack region (`us-east-1` in this deployment).
 - After the stack creates the identity, open the SES verification email delivered to that mailbox and click the verification link. CloudFormation cannot complete that mailbox-owner action.
 - The GitHub OIDC deployment role must be allowed to manage SES email identities (at minimum the SES identity create/read/delete operations required by CloudFormation) in the deployment region.
@@ -51,3 +49,6 @@ py -m compileall -q src dashboard tests
 py -m pytest -q
 git diff --check
 ```
+## M7 Operations Monitoring
+
+See [M7 observability guide](docs/observability/observability-guide.md) for dashboard naming, service coverage, alarm rationale, SNS email subscription setup, thresholds, and monitoring limitations. The environment-scoped CloudWatch dashboard is named `medislot-<environment>-operations` (for example, `medislot-dev-operations`).

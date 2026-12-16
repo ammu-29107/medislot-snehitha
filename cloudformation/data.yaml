@@ -77,7 +77,11 @@ Resources:
           KeyType: HASH
       SSESpecification:
         SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
       Tags:
+        - Key: Project
+          Value: !Ref ProjectName
         - Key: Environment
           Value: !Ref Environment
 
@@ -97,6 +101,13 @@ Resources:
         Enabled: true
       SSESpecification:
         SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
 
   RefreshTokensTable:
     Type: AWS::DynamoDB::Table
@@ -114,6 +125,13 @@ Resources:
         Enabled: true
       SSESpecification:
         SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
 
   SessionsTable:
     Type: AWS::DynamoDB::Table
@@ -131,6 +149,13 @@ Resources:
         Enabled: true
       SSESpecification:
         SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
 
   NotificationDispatchTable:
     Type: AWS::DynamoDB::Table
@@ -148,6 +173,13 @@ Resources:
         Enabled: true
       SSESpecification:
         SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
 
   PrivateFilesBucket:
     Type: AWS::S3::Bucket
@@ -165,6 +197,11 @@ Resources:
       VersioningConfiguration:
         Status: Enabled
 
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
   DeploymentArtifactsBucket:
     Type: AWS::S3::Bucket
     Properties:

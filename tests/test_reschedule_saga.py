@@ -268,7 +268,12 @@ def test_step_functions_definition_retries_compensation_and_completion():
     assert '"MaxAttempts": 4' in template
     assert '"MaxAttempts": 3' in template
     assert '"RecoveryWriteFailed"' in template
-    assert "RescheduleRecoveryManualReviewAlarm" in template
+    observability = (
+        Path(__file__).resolve().parents[1]
+        / "cloudformation"
+        / "observability.yaml"
+    ).read_text(encoding="utf-8")
+    assert "AlarmRescheduleRecoveryManualReview" in observability
 
 
 

@@ -27,10 +27,24 @@ def test_waitlist_has_fifo_exclusive_hold_and_expiry_contracts():
     maintenance = read("src/appointments/appointment_maintenance/app.py")
     assert "ORDER BY joined_at,waitlist_entry_id LIMIT 1 FOR UPDATE" in maintenance
     assert "active_hold_count=active_hold_count+1" in maintenance
+    assert "while booked_count + active_hold_count < capacity:" in maintenance
+    assert "live offer already exists" not in maintenance
     assert "def expire_offers" in maintenance
     assert "waitlist/max_active_per_patient" in api
     assert "waitlist/hold_minutes" in maintenance
     assert "status='DECLINED'" in api
+
+
+def test_waitlist_join_serializes_with_cancellation_and_requires_full_capacity():
+    api = read("src/appointments/api/app.py")
+    maintenance = read("src/appointments/appointment_maintenance/app.py")
+    join_start = api.index("def join_waitlist")
+    join_end = api.index("\ndef leave_waitlist", join_start)
+    join_waitlist = api[join_start:join_end]
+    assert "FROM slots WHERE slot_id=%s FOR UPDATE" in join_waitlist
+    assert "slot currently has bookable capacity" in join_waitlist
+    assert '"SlotSeatFreed"' in api
+    assert 'if event_type in ("SlotSeatFreed"' in maintenance
 
 
 def test_notifications_use_outbox_sqs_ses_dashboard_and_deterministic_reminders():
@@ -41,7 +55,7 @@ def test_notifications_use_outbox_sqs_ses_dashboard_and_deterministic_reminders(
     assert "AWS::SNS::Topic" in template  # retained topics for compatibility
     assert "ses.send_email" in notifications
     assert "user_notifications" in notifications
-    assert "SES_FROM_EMAIL" in notifications
+    assert "EMAIL" in notifications
     assert "uuid.uuid5" in notifications
     assert "AppointmentReminderDue" in notifications
     assert "events.put_events" in publisher
@@ -156,6 +170,7 @@ def test_infrastructure_has_safer_database_and_dashboard_access_defaults():
     network = read("cloudformation/network.yaml")
     workflow = read(".github/workflows/deploy.yaml")
     assert "BackupRetentionPeriod: 1" in data
+    assert "PointInTimeRecoveryEnabled: true" in data
     assert "DeletionProtection: true" in data
     assert "DeletionPolicy: Snapshot" in data
     assert "UpdateReplacePolicy: Snapshot" in data
@@ -204,7 +219,7 @@ def test_ses_sender_identity_is_managed_by_cloudformation():
     workflow = read(".github/workflows/deploy.yaml")
     assert "Type: AWS::SES::EmailIdentity" in template
     assert "EmailIdentity: !Ref SesFromEmail" in template
-    assert "SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}" in workflow
+    assert "EMAIL: ${{ secrets.EMAIL }}" in workflow
     assert "CloudFormation will create the SES identity" in workflow
 
 

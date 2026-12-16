@@ -839,6 +839,24 @@ def doctor_cancel_slot(slot_id):
                           view=request.form.get("calendar_view") or None))
 
 
+@app.route("/doctor/slots/<int:slot_id>/block", methods=["POST"])
+@doctor_required
+def doctor_block_slot(slot_id):
+    if not dashboard_csrf_valid():
+        flash("Your request could not be verified. Refresh the page and try again.", "error")
+        return redirect(url_for("schedule"))
+    reason = request.form.get("reason", "Blocked by doctor").strip() or "Blocked by doctor"
+    data, status = call_doctor_api(
+        "POST", f"/doctors/me/slots/{slot_id}/block", json={"reason": reason}
+    )
+    if status == 200:
+        flash("Slot blocked. It is unavailable for patient booking.", "success")
+    else:
+        flash(data.get("message", "Unable to block slot."), "error")
+    return redirect(url_for("schedule", date=request.form.get("schedule_date") or None,
+                          view=request.form.get("calendar_view") or None))
+
+
 @app.route("/doctors")
 @patient_required
 def doctor_search():

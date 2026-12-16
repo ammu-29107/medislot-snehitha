@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Lambda modules initialise their AWS clients at import time. These inert
 # credentials keep the unit tests offline; tests replace external calls when
 # they need to exercise a handler.
-os.environ.setdefault("AWS_DEFAULT_REGION", "ap-south-1")
+os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 os.environ.setdefault("AWS_ACCESS_KEY_ID", "testing")
 os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "testing")
 os.environ.setdefault("AWS_EC2_METADATA_DISABLED", "true")

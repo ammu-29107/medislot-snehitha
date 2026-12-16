@@ -139,6 +139,7 @@ def handler(event, context):
                     s.end_at,
                     s.capacity,
                     s.booked_count,
+                    s.active_hold_count,
                     s.status AS slot_status,
                     a.appointment_id,
                     a.booking_reference,
@@ -188,6 +189,7 @@ def handler(event, context):
                     "end_at": row["end_at"],
                     "capacity": row["capacity"],
                     "booked_count": row["booked_count"],
+                    "active_hold_count": row["active_hold_count"],
                     "available_capacity": (
                         row["capacity"] - row["booked_count"]
                     ),
@@ -219,15 +221,24 @@ def handler(event, context):
                 })
 
         for slot in slots.values():
-            slot["can_cancel"] = (
+            future_open = (
                 slot["status"] == "OPEN"
                 and slot["start_at"] > current_time
+            )
+            slot["can_cancel"] = (
+                future_open
                 and bool(slot["appointments"])
                 and int(slot["booked_count"]) == len(slot["appointments"])
                 and all(
                     appointment["status"] == "CONFIRMED"
                     for appointment in slot["appointments"]
                 )
+            )
+            slot["can_block"] = (
+                future_open
+                and int(slot["booked_count"]) == 0
+                and int(slot.get("active_hold_count") or 0) == 0
+                and not slot["appointments"]
             )
 
         result = {
