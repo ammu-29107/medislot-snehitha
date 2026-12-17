@@ -157,7 +157,7 @@ def test_aws_deployment_is_manual_opt_in_and_retention_stays_safe():
 
     deploy_jobs = re.findall(
         r"^  ((?:deploy-[a-z-]+)|contract-database):\n"
-        r"    name: .+\n    if: (.+)$",
+        r"    name: .+\n    if: >-\n((?:      .+\n)+)",
         workflow,
         re.MULTILINE,
     )
@@ -184,11 +184,17 @@ def test_aws_deployment_is_manual_opt_in_and_retention_stays_safe():
         ],
     }
     assert {name for name, _ in deploy_jobs} == set(expected_dependencies)
-    for name, condition in deploy_jobs:
-        assert condition.startswith(
-            "always() && github.event_name == 'workflow_dispatch' "
-            "&& inputs.deploy_to_aws"
+    for name, condition_lines in deploy_jobs:
+        condition = " ".join(
+            line.strip() for line in condition_lines.splitlines()
         )
+        assert condition.startswith("always()")
+        assert "github.event_name == 'push'" in condition
+        assert "github.event_name == 'workflow_dispatch'" in condition
+        assert "inputs.deploy_to_aws" in condition
+        assert "github.ref == 'refs/heads/main'" in condition
+        assert "startsWith(github.ref, 'refs/heads/feature/')" in condition
+        assert "startsWith(github.ref, 'refs/heads/fix/')" in condition
         for dependency in expected_dependencies[name]:
             assert f"needs.{dependency}.result == 'success'" in condition
     jobs = workflow.split("jobs:\n", 1)[1]
@@ -197,8 +203,7 @@ def test_aws_deployment_is_manual_opt_in_and_retention_stays_safe():
     )
     gated_job_count = len(
         re.findall(
-            r"^    if: always\(\) && github.event_name == "
-            r"'workflow_dispatch' && inputs\.deploy_to_aws(?: && .+)?$",
+            r"^    if: >-$",
             jobs,
             re.MULTILINE,
         )

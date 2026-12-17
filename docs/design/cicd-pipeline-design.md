@@ -10,8 +10,8 @@ This is the planned pipeline design, not a claim that the workflow or AWS resour
 
 - Protected integration branch: `main`.
 - Pull requests targeting `main`: run validation and tests; do not deploy production infrastructure from an unmerged pull request.
-- Pushes to `main`, `feature/*`, and `fix/*`: run validation only; pushes must never deploy AWS resources.
-- Manual workflow dispatch may deploy only when the operator explicitly sets `deploy_to_aws=true`. This is an operator opt-in, not a separate approval after a CloudFormation change-set review. Retention cleanup and published-outbox deletion remain separately disabled.
+- Pushes to `main`, `feature/*`, and `fix/*`: run validation and automatically deploy AWS resources when validation and all required prerequisite jobs succeed.
+- Manual workflow dispatch may also deploy from `main`, `feature/*`, and `fix/*` when the operator explicitly sets `deploy_to_aws=true`. This is an operator opt-in, not a separate approval after a CloudFormation change-set review. Retention cleanup and published-outbox deletion remain separately disabled.
 
 ## 3. Authentication to AWS
 
@@ -70,7 +70,7 @@ Sensitive values such as database credentials and the JWT signing secret are sup
 
 8. **Deployment opt-in**
    - Deployment jobs run only for a manually dispatched workflow with `deploy_to_aws=true`.
-   - Pull requests and ordinary pushes are validation-only and do not execute deployment jobs.
+   - Pushes to `main`, `feature/*`, and `fix/*` automatically run deployment jobs after validation; pull requests remain validation-only.
    - Deployment job conditions use `always()` and explicitly require every prerequisite job to succeed, so skipped upstream jobs do not suppress condition evaluation and failed prerequisites still block deployment.
    - Production deployments should additionally use a protected GitHub Environment with required reviewers.
 
@@ -97,10 +97,10 @@ The final stack graph must follow explicit CloudFormation dependencies. A stack 
 ## 7. Deployment approval policy
 
 - Pull requests: validate only; no automatic deployment.
-- Merges/pushes to `main`: validate only.
-- AWS deployments: require manual dispatch with `deploy_to_aws=true`.
+- Pushes to `main`, `feature/*`, and `fix/*`: automatically deploy after validation succeeds.
+- Manual AWS deployments: require dispatch from one of those branches with `deploy_to_aws=true`.
 - Non-production environments may use an approved automated policy if explicitly configured.
-- The current workflow has no separate protected-environment approval gate or change-set approval step; `deploy_to_aws=true` explicitly opts into deployment.
+- The current workflow has no separate protected-environment approval gate or change-set approval step. Pushes to deployment branches automatically opt into deployment; manual dispatch requires `deploy_to_aws=true`.
 - Configure a protected GitHub Environment with required reviewers before using this workflow for production deployments.
 - Review destructive replacements/deletions and IAM changes carefully.
 - Preserve CloudFormation rollback and recovery procedures in the deployment runbook.

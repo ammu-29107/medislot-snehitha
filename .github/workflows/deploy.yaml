@@ -98,7 +98,18 @@ jobs:
 
   deploy-network:
     name: Deploy network stack
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws && needs.validate.result == 'success'
+    if: >-
+      always() &&
+      (
+        github.ref == 'refs/heads/main' ||
+        startsWith(github.ref, 'refs/heads/feature/') ||
+        startsWith(github.ref, 'refs/heads/fix/')
+      ) &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws)
+      ) &&
+      needs.validate.result == 'success'
     needs: validate
     runs-on: ubuntu-latest
 
@@ -145,7 +156,18 @@ jobs:
 
   deploy-data:
     name: Deploy database and data resources
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws && needs.deploy-network.result == 'success'
+    if: >-
+      always() &&
+      (
+        github.ref == 'refs/heads/main' ||
+        startsWith(github.ref, 'refs/heads/feature/') ||
+        startsWith(github.ref, 'refs/heads/fix/')
+      ) &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws)
+      ) &&
+      needs.deploy-network.result == 'success'
     needs: deploy-network
     runs-on: ubuntu-latest
 
@@ -485,7 +507,18 @@ jobs:
 
   deploy-auth:
     name: Package and deploy authentication API
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws && needs.deploy-data.result == 'success'
+    if: >-
+      always() &&
+      (
+        github.ref == 'refs/heads/main' ||
+        startsWith(github.ref, 'refs/heads/feature/') ||
+        startsWith(github.ref, 'refs/heads/fix/')
+      ) &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws)
+      ) &&
+      needs.deploy-data.result == 'success'
     needs: deploy-data
     runs-on: ubuntu-latest
 
@@ -747,7 +780,19 @@ jobs:
 
   deploy-doctor:
     name: Package and deploy doctor APIs
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws && needs.deploy-auth.result == 'success' && needs.deploy-appointments.result == 'success'
+    if: >-
+      always() &&
+      (
+        github.ref == 'refs/heads/main' ||
+        startsWith(github.ref, 'refs/heads/feature/') ||
+        startsWith(github.ref, 'refs/heads/fix/')
+      ) &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws)
+      ) &&
+      needs.deploy-auth.result == 'success' &&
+      needs.deploy-appointments.result == 'success'
     needs: [deploy-auth, deploy-appointments]
     runs-on: ubuntu-latest
 
@@ -944,7 +989,18 @@ jobs:
 
   deploy-patient:
     name: Package and deploy patient portal APIs
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws && needs.deploy-doctor.result == 'success'
+    if: >-
+      always() &&
+      (
+        github.ref == 'refs/heads/main' ||
+        startsWith(github.ref, 'refs/heads/feature/') ||
+        startsWith(github.ref, 'refs/heads/fix/')
+      ) &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws)
+      ) &&
+      needs.deploy-doctor.result == 'success'
     needs: deploy-doctor
     runs-on: ubuntu-latest
 
@@ -1056,7 +1112,19 @@ jobs:
 
   deploy-dashboard:
     name: Package and deploy dashboard
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws && needs.deploy-patient.result == 'success' && needs.deploy-appointments.result == 'success'
+    if: >-
+      always() &&
+      (
+        github.ref == 'refs/heads/main' ||
+        startsWith(github.ref, 'refs/heads/feature/') ||
+        startsWith(github.ref, 'refs/heads/fix/')
+      ) &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws)
+      ) &&
+      needs.deploy-patient.result == 'success' &&
+      needs.deploy-appointments.result == 'success'
     needs: [deploy-patient, deploy-appointments]
     runs-on: ubuntu-latest
 
@@ -1318,7 +1386,19 @@ jobs:
 
   deploy-appointments:
     name: Package and deploy appointment APIs
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws && needs.deploy-data.result == 'success' && needs.deploy-auth.result == 'success'
+    if: >-
+      always() &&
+      (
+        github.ref == 'refs/heads/main' ||
+        startsWith(github.ref, 'refs/heads/feature/') ||
+        startsWith(github.ref, 'refs/heads/fix/')
+      ) &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws)
+      ) &&
+      needs.deploy-data.result == 'success' &&
+      needs.deploy-auth.result == 'success'
     needs: [deploy-data, deploy-auth]
     runs-on: ubuntu-latest
 
@@ -1654,7 +1734,20 @@ jobs:
 
   contract-database:
     name: Finalize database lifecycle migration
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws && needs.deploy-dashboard.result == 'success' && needs.deploy-doctor.result == 'success' && needs.deploy-appointments.result == 'success'
+    if: >-
+      always() &&
+      (
+        github.ref == 'refs/heads/main' ||
+        startsWith(github.ref, 'refs/heads/feature/') ||
+        startsWith(github.ref, 'refs/heads/fix/')
+      ) &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws)
+      ) &&
+      needs.deploy-dashboard.result == 'success' &&
+      needs.deploy-doctor.result == 'success' &&
+      needs.deploy-appointments.result == 'success'
     needs: [deploy-dashboard, deploy-doctor, deploy-appointments]
     runs-on: ubuntu-latest
 
@@ -1716,7 +1809,22 @@ jobs:
 
   deploy-observability:
     name: Deploy MediSlot observability stack
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws && needs.deploy-appointments.result == 'success' && needs.deploy-dashboard.result == 'success' && needs.deploy-auth.result == 'success' && needs.deploy-doctor.result == 'success' && needs.deploy-patient.result == 'success'
+    if: >-
+      always() &&
+      (
+        github.ref == 'refs/heads/main' ||
+        startsWith(github.ref, 'refs/heads/feature/') ||
+        startsWith(github.ref, 'refs/heads/fix/')
+      ) &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws)
+      ) &&
+      needs.deploy-appointments.result == 'success' &&
+      needs.deploy-dashboard.result == 'success' &&
+      needs.deploy-auth.result == 'success' &&
+      needs.deploy-doctor.result == 'success' &&
+      needs.deploy-patient.result == 'success'
     needs:
       - deploy-appointments
       - deploy-dashboard
