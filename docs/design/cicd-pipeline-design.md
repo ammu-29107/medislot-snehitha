@@ -71,6 +71,7 @@ Sensitive values such as database credentials and the JWT signing secret are sup
 8. **Deployment opt-in**
    - Deployment jobs run only for a manually dispatched workflow with `deploy_to_aws=true`.
    - Pull requests and ordinary pushes are validation-only and do not execute deployment jobs.
+   - Deployment job conditions use `always()` and explicitly require every prerequisite job to succeed, so skipped upstream jobs do not suppress condition evaluation and failed prerequisites still block deployment.
    - Production deployments should additionally use a protected GitHub Environment with required reviewers.
 
 9. **Deploy stacks**

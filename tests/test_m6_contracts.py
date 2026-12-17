@@ -156,22 +156,49 @@ def test_aws_deployment_is_manual_opt_in_and_retention_stays_safe():
     assert "default: false" in workflow
 
     deploy_jobs = re.findall(
-        r"^  (deploy-[a-z-]+):\n    name: .+\n    if: (.+)$",
+        r"^  ((?:deploy-[a-z-]+)|contract-database):\n"
+        r"    name: .+\n    if: (.+)$",
         workflow,
         re.MULTILINE,
     )
     assert deploy_jobs
-    assert all(
-        condition == "github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws"
-        for _, condition in deploy_jobs
-    )
+    expected_dependencies = {
+        "deploy-network": ["validate"],
+        "deploy-data": ["deploy-network"],
+        "deploy-auth": ["deploy-data"],
+        "deploy-appointments": ["deploy-data", "deploy-auth"],
+        "deploy-doctor": ["deploy-auth", "deploy-appointments"],
+        "deploy-patient": ["deploy-doctor"],
+        "deploy-dashboard": ["deploy-patient", "deploy-appointments"],
+        "contract-database": [
+            "deploy-dashboard",
+            "deploy-doctor",
+            "deploy-appointments",
+        ],
+        "deploy-observability": [
+            "deploy-appointments",
+            "deploy-dashboard",
+            "deploy-auth",
+            "deploy-doctor",
+            "deploy-patient",
+        ],
+    }
+    assert {name for name, _ in deploy_jobs} == set(expected_dependencies)
+    for name, condition in deploy_jobs:
+        assert condition.startswith(
+            "always() && github.event_name == 'workflow_dispatch' "
+            "&& inputs.deploy_to_aws"
+        )
+        for dependency in expected_dependencies[name]:
+            assert f"needs.{dependency}.result == 'success'" in condition
     jobs = workflow.split("jobs:\n", 1)[1]
     job_count = len(
         re.findall(r"^  (?!validate:)[a-z][a-z0-9-]+:$", jobs, re.MULTILINE)
     )
     gated_job_count = len(
         re.findall(
-            r"^    if: github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws$",
+            r"^    if: always\(\) && github.event_name == "
+            r"'workflow_dispatch' && inputs\.deploy_to_aws(?: && .+)?$",
             jobs,
             re.MULTILINE,
         )
