@@ -289,6 +289,11 @@ def index():
     return render_template("index.html")
 
 
+@app.route("/healthz")
+def healthz():
+    return {"status": "ok"}, 200
+
+
 def _normalise_role(role):
     role = (role or "").strip().lower()
     return role if role in {"doctor", "patient"} else None
@@ -562,7 +567,7 @@ def patient_appointment_detail(appointment_id):
         )
         if slots_status == 200:
             reschedule_slots = slots_data.get("slots", [])
-        elif slots_status not in (403, 404):
+        else:
             flash(slots_data.get("message", "Unable to load reschedule slots."), "error")
     return render_template(
         "patient_appointment_detail.html",
@@ -855,6 +860,26 @@ def doctor_block_slot(slot_id):
         flash(data.get("message", "Unable to block slot."), "error")
     return redirect(url_for("schedule", date=request.form.get("schedule_date") or None,
                           view=request.form.get("calendar_view") or None))
+
+
+@app.route("/doctor/slots/<int:slot_id>/reactivate", methods=["POST"])
+@doctor_required
+def doctor_reactivate_slot(slot_id):
+    if not dashboard_csrf_valid():
+        flash("Your request could not be verified. Refresh the page and try again.", "error")
+        return redirect(url_for("schedule"))
+    data, status = call_doctor_api(
+        "POST", f"/doctor/slots/{slot_id}/reactivate", json={}
+    )
+    if status == 200:
+        flash("Cancelled slot reactivated and available for new bookings.", "success")
+    else:
+        flash(data.get("message", "Unable to reactivate this slot."), "error")
+    return redirect(url_for(
+        "schedule",
+        date=request.form.get("schedule_date") or None,
+        view=request.form.get("calendar_view") or None,
+    ))
 
 
 @app.route("/doctors")
@@ -1230,7 +1255,10 @@ def delete_consultation_type(type_id):
             "success" if not data.get("inventory_cleanup_pending") else "warning",
         )
         if data.get("inventory_cleanup_pending"):
-            flash("The service was removed from MySQL, but one or more cached slot inventory items still need cleanup. Check the consultation-types Lambda logs.", "warning")
+            flash(
+                "Slot inventory cleanup is queued and will be retried automatically.",
+                "warning",
+            )
     else:
         flash(data.get("message", "Unable to delete consultation type."), "error")
     return redirect(url_for("consultation_types"))
@@ -1653,7 +1681,9 @@ def mark_notification_read(notification_id):
         flash("Your session token expired. Please try again.", "error")
         return redirect(url_for("notifications"))
     data, status = call_doctor_api("POST", f"/notifications/{notification_id}/read", json={})
-    if status != 200:
+    if status == 200:
+        flash("Notification marked as read.", "success")
+    else:
         flash(data.get("message", "Unable to update notification."), "error")
     return redirect(url_for("notifications"))
 
@@ -1666,7 +1696,9 @@ def mark_all_notifications_read():
         flash("Your session token expired. Please try again.", "error")
         return redirect(url_for("notifications"))
     data, status = call_doctor_api("POST", "/notifications/read-all", json={})
-    if status != 200:
+    if status == 200:
+        flash("All notifications marked as read.", "success")
+    else:
         flash(data.get("message", "Unable to update notifications."), "error")
     return redirect(url_for("notifications"))
 

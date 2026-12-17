@@ -394,6 +394,37 @@ def ensure_reschedule_schema(cursor):
     return changes
 
 
+def ensure_retention_cleanup_schema(cursor):
+    """Add the manual-review state to an existing slot cleanup queue."""
+    cursor.execute(
+        """
+        SELECT COLUMN_TYPE
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'slot_inventory_cleanup'
+          AND COLUMN_NAME = 'status'
+        """
+    )
+    status_column = cursor.fetchone()
+    if not status_column:
+        raise RuntimeError("slot_inventory_cleanup.status column is missing")
+    if "MANUAL_REVIEW" in status_column[0]:
+        return 0
+
+    cursor.execute(
+        """
+        ALTER TABLE slot_inventory_cleanup
+        MODIFY COLUMN status ENUM(
+            'PENDING',
+            'PROCESSING',
+            'FAILED',
+            'MANUAL_REVIEW'
+        ) NOT NULL DEFAULT 'PENDING'
+        """
+    )
+    return 1
+
+
 def handler(event, context):
     """Apply the MediSlot schema and idempotent reference-data seed."""
 
@@ -448,6 +479,7 @@ def handler(event, context):
             slot_inventory_migration_changes = ensure_slot_inventory_schema(cursor)
             schedule_attendance_migration_changes = ensure_schedule_and_attendance_schema(cursor)
             reschedule_migration_changes = ensure_reschedule_schema(cursor)
+            retention_cleanup_migration_changes = ensure_retention_cleanup_schema(cursor)
             seed_statements = execute_sql_file(cursor, seed_path)
 
         migration_changes = (
@@ -456,15 +488,17 @@ def handler(event, context):
             + slot_inventory_migration_changes
             + schedule_attendance_migration_changes
             + reschedule_migration_changes
+            + retention_cleanup_migration_changes
         )
 
         logger.info(
             "Expand schema applied to '%s'. schema_statements=%s seed_statements=%s "
             "patient_changes=%s appointment_changes=%s inventory_changes=%s "
-            "schedule_changes=%s reschedule_changes=%s",
+            "schedule_changes=%s reschedule_changes=%s retention_cleanup_changes=%s",
             db_name, schema_statements, seed_statements, patient_migration_changes,
             appointment_migration_changes, slot_inventory_migration_changes,
             schedule_attendance_migration_changes, reschedule_migration_changes,
+            retention_cleanup_migration_changes,
         )
         return {
             "status": "SUCCESS",
@@ -477,6 +511,7 @@ def handler(event, context):
             "slot_inventory_migration_changes": slot_inventory_migration_changes,
             "schedule_attendance_migration_changes": schedule_attendance_migration_changes,
             "reschedule_migration_changes": reschedule_migration_changes,
+            "retention_cleanup_migration_changes": retention_cleanup_migration_changes,
             "migration_changes": migration_changes,
         }
     finally:

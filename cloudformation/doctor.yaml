@@ -85,11 +85,6 @@ Resources:
               - Effect: Allow
                 Action: ssm:GetParameter
                 Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/${Environment}/database/password'
-              - Effect: Allow
-                Action:
-                  - dynamodb:DeleteItem
-                  - dynamodb:BatchWriteItem
-                Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ProjectName}-${Environment}-slot-inventory'
 
   SchedulingExecutionRole:
     Type: AWS::IAM::Role
@@ -278,7 +273,6 @@ Resources:
           DB_NAME: medislot
           DB_USER: !Ref DatabaseUsername
           DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
-          SLOT_INVENTORY_TABLE: !Sub '${ProjectName}-${Environment}-slot-inventory'
           LOG_LEVEL: INFO
 
   SchedulingFunction:
@@ -613,6 +607,19 @@ Resources:
         Fn::ImportValue:
           Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
       RouteKey: 'POST /doctor/slots'
+      AuthorizationType: CUSTOM
+      AuthorizerId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthAuthorizerId'
+      Target: !Sub 'integrations/${SchedulingIntegration}'
+
+  SlotReactivateRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId:
+        Fn::ImportValue:
+          Fn::Sub: '${ProjectName}-${Environment}-AuthApiId'
+      RouteKey: 'POST /doctor/slots/{slotId}/reactivate'
       AuthorizationType: CUSTOM
       AuthorizerId:
         Fn::ImportValue:

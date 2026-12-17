@@ -174,6 +174,73 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref OperationsAlarmTopic]
       OKActions: [!Ref OperationsAlarmTopic]
+  AlarmRetentionCleanupErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-retention-cleanup-errors'
+      AlarmDescription: 'Retention cleanup Lambda invocations are failing.'
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub '${ProjectName}-${Environment}-retention-cleanup'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmRetentionSlotCleanupFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-retention-slot-cleanup-failed'
+      AlarmDescription: 'The retention cleanup worker could not complete one or more slot projection cleanups.'
+      Namespace: MediSlot
+      MetricName: RetentionSlotCleanupFailed
+      Statistic: Sum
+      Period: 86400
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmRetentionSlotCleanupManualReview:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-retention-slot-cleanup-manual-review'
+      AlarmDescription: 'One or more slot inventory cleanup items require manual review.'
+      Namespace: MediSlot
+      MetricName: RetentionSlotCleanupQueueManualReview
+      Statistic: Maximum
+      Period: 86400
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
+  AlarmRetentionSlotCleanupOldestAge:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-retention-slot-cleanup-oldest-age'
+      AlarmDescription: 'The oldest slot inventory cleanup item has been waiting more than 24 hours.'
+      Namespace: MediSlot
+      MetricName: RetentionSlotCleanupQueueOldestAgeMinutes
+      Statistic: Maximum
+      Period: 86400
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1440
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsAlarmTopic]
+      OKActions: [!Ref OperationsAlarmTopic]
   AlarmApi5Xx:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -658,6 +725,6 @@ Outputs:
     Value: !Ref OperationsAlarmTopic
   AlarmCount:
     Description: Number of retained actionable CloudWatch alarms declared in this template.
-    Value: 28
+    Value: 32
   DashboardWidgetCount:
     Value: 9

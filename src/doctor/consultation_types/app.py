@@ -11,9 +11,6 @@ logger = logging.getLogger()
 logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
 
 ssm = boto3.client("ssm")
-dynamodb = boto3.resource("dynamodb")
-SLOT_INVENTORY_TABLE = os.environ["SLOT_INVENTORY_TABLE"]
-slot_inventory_table = dynamodb.Table(SLOT_INVENTORY_TABLE)
 
 DB_HOST = os.environ["DB_HOST"]
 DB_NAME = os.getenv("DB_NAME", "medislot")
@@ -416,6 +413,23 @@ def delete_type(cursor, doctor_id, type_id):
         placeholders = ",".join(["%s"] * len(slot_ids))
         cursor.execute(
             f"""
+            SELECT waitlist_entry_id
+            FROM waitlist_entries
+            WHERE slot_id IN ({placeholders})
+              AND status IN ('WAITING', 'OFFERED')
+            LIMIT 1
+            FOR UPDATE
+            """,
+            tuple(slot_ids),
+        )
+        if cursor.fetchone():
+            raise ConflictError(
+                "This consultation type has active waitlist entries. "
+                "Resolve them before deleting the service."
+            )
+
+        cursor.execute(
+            f"""
             SELECT COUNT(*) AS appointment_count
             FROM appointments
             WHERE slot_id IN ({placeholders})
@@ -455,11 +469,48 @@ def delete_type(cursor, doctor_id, type_id):
             tuple(slot_ids),
         )
         inventory_events = cursor.fetchall()
-        if any(event["status"] == "PROCESSING" for event in inventory_events):
+        if any(event["status"] != "APPLIED" for event in inventory_events):
             raise ConflictError(
-                "Slot inventory is currently being synchronized. "
-                "Wait briefly and retry the permanent deletion."
+                "Slot inventory has not been fully synchronized. "
+                "Wait for pending or failed inventory events to be applied "
+                "before retrying the permanent deletion."
             )
+
+        cursor.execute(
+            f"""
+            SELECT event_id
+            FROM outbox_events
+            WHERE status <> 'PUBLISHED'
+              AND (
+                    (aggregate_type = 'SLOT' AND aggregate_id IN ({placeholders}))
+                    OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.slot_id'))
+                       IN ({placeholders})
+                  )
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (*[str(slot_id) for slot_id in slot_ids],
+             *[str(slot_id) for slot_id in slot_ids]),
+        )
+        if cursor.fetchone():
+            raise ConflictError(
+                "Slot events are still pending delivery. Wait for event "
+                "processing before deleting this service."
+            )
+
+        cursor.executemany(
+            """
+            INSERT INTO slot_inventory_cleanup (slot_id, reason)
+            VALUES (%s, 'CONSULTATION_TYPE_DELETE')
+            ON DUPLICATE KEY UPDATE
+                reason = VALUES(reason),
+                status = 'PENDING',
+                next_attempt_at = CURRENT_TIMESTAMP,
+                locked_until = NULL,
+                last_error = NULL
+            """,
+            [(slot_id,) for slot_id in slot_ids],
+        )
 
         cursor.execute(
             f"DELETE FROM slot_inventory_outbox WHERE slot_id IN ({placeholders})",
@@ -557,16 +608,12 @@ def handler(event, context):
             connection.commit()
 
             slot_ids = deleted.pop("_slot_ids_for_inventory_cleanup", [])
-            inventory_cleanup_pending = False
-            try:
-                with slot_inventory_table.batch_writer() as batch:
-                    for slot_id in slot_ids:
-                        batch.delete_item(Key={"slotId": str(slot_id)})
-            except Exception:
-                # SQL is the source of truth. A failed inventory cleanup does
-                # not restore a deleted service; surface the warning for ops.
-                inventory_cleanup_pending = True
-                logger.exception("DynamoDB slot inventory cleanup failed after consultation type deletion")
+            inventory_cleanup_pending = bool(slot_ids)
+            if slot_ids:
+                logger.info(
+                    "Queued %s slot inventory deletions for durable cleanup",
+                    len(slot_ids),
+                )
 
             return response(200, {
                 "message": "Consultation type permanently deleted",

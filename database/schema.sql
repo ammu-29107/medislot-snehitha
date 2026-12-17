@@ -375,6 +375,29 @@ CREATE TABLE IF NOT EXISTS slot_inventory_outbox (
         ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
+-- Durable DynamoDB cleanup work; intentionally has no slot FK so it survives
+-- deletion of a consultation type and its unbooked slots.
+CREATE TABLE IF NOT EXISTS slot_inventory_cleanup (
+    slot_id BIGINT UNSIGNED NOT NULL,
+    reason ENUM('EXPIRED_SLOT', 'CONSULTATION_TYPE_DELETE') NOT NULL,
+    status ENUM(
+        'PENDING',
+        'PROCESSING',
+        'FAILED',
+        'MANUAL_REVIEW'
+    ) NOT NULL DEFAULT 'PENDING',
+    attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    locked_until TIMESTAMP NULL,
+    last_error TEXT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (slot_id),
+    KEY idx_slot_inventory_cleanup_dispatch (status, next_attempt_at, locked_until)
+) ENGINE=InnoDB;
+
 -- 10. APPOINTMENTS
 CREATE TABLE IF NOT EXISTS appointments (
     appointment_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

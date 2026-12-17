@@ -1,4 +1,5 @@
 """Architecture/contract regression tests for the Milestone 6 integration."""
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -143,8 +144,56 @@ def test_database_lifecycle_migration_is_expand_then_contract():
     assert 'phase == "contract"' in migration
     assert "contract_appointment_status_enum" in migration
     assert "ensure_schedule_and_attendance_schema(cursor)" in migration
-    assert "needs: [deploy-dashboard, deploy-doctor]" in workflow
+    assert "needs: [deploy-dashboard, deploy-doctor, deploy-appointments]" in workflow
     assert "'phase':'contract'" in workflow or '\"phase\":\"contract\"' in workflow
+
+
+def test_aws_deployment_is_manual_opt_in_and_retention_stays_safe():
+    workflow = read(".github/workflows/deploy.yaml")
+    template = read("cloudformation/appointments.yaml")
+    assert "workflow_dispatch:" in workflow
+    assert "deploy_to_aws:" in workflow
+    assert "default: false" in workflow
+
+    deploy_jobs = re.findall(
+        r"^  (deploy-[a-z-]+):\n    name: .+\n    if: (.+)$",
+        workflow,
+        re.MULTILINE,
+    )
+    assert deploy_jobs
+    assert all(
+        condition == "github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws"
+        for _, condition in deploy_jobs
+    )
+    jobs = workflow.split("jobs:\n", 1)[1]
+    job_count = len(
+        re.findall(r"^  (?!validate:)[a-z][a-z0-9-]+:$", jobs, re.MULTILINE)
+    )
+    gated_job_count = len(
+        re.findall(
+            r"^    if: github.event_name == 'workflow_dispatch' && inputs.deploy_to_aws$",
+            jobs,
+            re.MULTILINE,
+        )
+    )
+    assert gated_job_count == job_count
+
+    appointments_deploy = workflow[
+        workflow.index("  deploy-appointments:"):
+        workflow.index("\n  deploy-observability:")
+    ]
+    assert "RetentionCleanupDryRun=true" in appointments_deploy
+    assert "PublishedOutboxCleanupEnabled=false" in appointments_deploy
+    assert "RetentionCleanupDryRun:\n    Type: String\n    Default: 'true'" in template
+    assert "PublishedOutboxCleanupEnabled:\n    Type: String\n    Default: 'false'" in template
+
+
+def test_slot_reactivation_route_is_wired_to_authenticated_scheduling_lambda():
+    doctor_template = read("cloudformation/doctor.yaml")
+    slot_api = read("src/doctor/slots/app.py")
+    assert "RouteKey: 'POST /doctor/slots/{slotId}/reactivate'" in doctor_template
+    assert "def reactivate_slot(" in slot_api
+    assert 'normalized_path.endswith("/reactivate")' in slot_api
 
 
 def test_reminder_dispatch_has_catchup_window_and_deterministic_dedupe():

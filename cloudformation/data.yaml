@@ -54,7 +54,7 @@ Resources:
             Fn::Sub: '${ProjectName}-${Environment}-DatabaseSecurityGroupId'
       PubliclyAccessible: false
       MultiAZ: false
-      # Seven-day point-in-time recovery window for the development database.
+      # One-day point-in-time recovery window for the low-cost development database.
       BackupRetentionPeriod: 1
       # Prevent accidental database deletion; disable explicitly before intentional teardown.
       DeletionProtection: true

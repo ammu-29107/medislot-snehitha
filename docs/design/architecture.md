@@ -2,13 +2,13 @@
 
 ## 1. Purpose
 
-MediSlot is a doctor appointment booking and management platform. Patients discover doctors, view availability, book and manage appointments, join waitlists, and register for health camps. Doctors manage profiles, weekly availability, blackout dates, appointments, and slot cancellations.
+MediSlot is a doctor appointment booking and management platform. Patients discover doctors, view availability, book and manage appointments, and join waitlists. Doctors manage profiles, weekly availability, blackout dates, appointments, and slot cancellations. Health-camp tables exist in the database, but health-camp discovery and registration are not implemented.
 
 This document describes the implemented architecture and the boundaries that new changes must preserve.
 
 ## 2. Roles
 
-- `PATIENT`: discover doctors and slots; manage their own profile, appointments, waitlists, and health-camp registrations.
+- `PATIENT`: discover doctors and slots; manage their own profile, appointments, and waitlists.
 - `DOCTOR`: manage their own profile and availability; view and manage their appointments; cancel their own slots.
 
 There is no admin application role in this design. Hospitals are preconfigured reference records. A doctor selects a hospital during registration; manual approval is not part of the planned registration flow.
@@ -18,7 +18,7 @@ There is no admin application role in this design. Hospitals are preconfigured r
 ### Client and API layer
 - Web/mobile client communicates over HTTPS.
 - Amazon API Gateway exposes the REST API.
-- AWS Lambda functions implement authentication, authorisation, doctor, patient, appointment, availability, waitlist, health-camp, and notification operations.
+- AWS Lambda functions implement authentication, authorisation, doctor, patient, appointment, availability, waitlist, and notification operations.
 - A Lambda authorizer validates access JWTs and checks the associated session state.
 
 ### Networking and data layer

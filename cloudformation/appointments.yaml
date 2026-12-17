@@ -52,6 +52,22 @@ Parameters:
     Type: String
     Description: S3 key for the appointment notifications Lambda
 
+  RetentionCleanupCodeKey:
+    Type: String
+    Description: S3 key for the scheduled retention cleanup Lambda
+
+  RetentionCleanupDryRun:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Keep retention cleanup non-destructive until explicitly disabled
+
+  PublishedOutboxCleanupEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Keep published outbox rows unless consumer recovery has been verified
+
   NotificationDispatchTableName:
     Type: String
     Description: Existing DynamoDB notification dispatch table
@@ -285,6 +301,7 @@ Resources:
         - !Ref InventoryProjectorScheduleRole
         - !Ref AppointmentJobsScheduleRole
         - !Ref RescheduleRecoveryScheduleRole
+        - !Ref RetentionCleanupScheduleRole
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -994,6 +1011,112 @@ Resources:
       FunctionResponseTypes:
         - ReportBatchItemFailures
       Enabled: true
+
+  RetentionCleanupExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-${Environment}-retention-cleanup-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
+      Policies:
+        - PolicyName: RetentionCleanupRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [ssm:GetParameter]
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/${Environment}/database/password'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:DeleteItem]
+                Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SlotInventoryTableName}'
+              - Effect: Allow
+                Action: [cloudwatch:PutMetricData]
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: MediSlot
+
+  RetentionCleanupFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProjectName}-${Environment}-retention-cleanup'
+      Runtime: python3.12
+      Handler: app.handler
+      Role: !GetAtt RetentionCleanupExecutionRole.Arn
+      Timeout: 300
+      MemorySize: 512
+      Code:
+        S3Bucket: !Ref ArtifactsBucketName
+        S3Key: !Ref RetentionCleanupCodeKey
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::ImportValue: {Fn::Sub: '${NetworkStackName}-LambdaSecurityGroupId'}
+        SubnetIds:
+          - Fn::ImportValue: {Fn::Sub: '${NetworkStackName}-PrivateSubnetAId'}
+          - Fn::ImportValue: {Fn::Sub: '${NetworkStackName}-PrivateSubnetBId'}
+      Environment:
+        Variables:
+          DB_HOST: !Ref DatabaseHost
+          DB_PORT: '3306'
+          DB_NAME: medislot
+          DB_USER: !Ref DatabaseUsername
+          DB_PASSWORD_PARAMETER: !Sub '/${ProjectName}/${Environment}/database/password'
+          SLOT_INVENTORY_TABLE: !Ref SlotInventoryTableName
+          DRY_RUN: !Ref RetentionCleanupDryRun
+          PUBLISHED_OUTBOX_CLEANUP_ENABLED: !Ref PublishedOutboxCleanupEnabled
+          BATCH_SIZE: '100'
+          MAX_CLEANUP_ATTEMPTS: '8'
+          NOTIFICATION_READ_DAYS: '90'
+          NOTIFICATION_UNREAD_DAYS: '180'
+          OUTBOX_RETENTION_DAYS: '30'
+          INVENTORY_OUTBOX_RETENTION_DAYS: '30'
+          WAITLIST_RETENTION_DAYS: '30'
+          RESCHEDULE_RETENTION_DAYS: '30'
+          SLOT_WINDOW_DAYS: '30'
+          LOG_LEVEL: INFO
+
+  RetentionCleanupScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-${Environment}-retention-cleanup-scheduler-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeRetentionCleanup
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [lambda:InvokeFunction]
+                Resource: !GetAtt RetentionCleanupFunction.Arn
+
+  RetentionCleanupSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-retention-cleanup'
+      Description: Evaluates MediSlot retention policies in dry-run mode by default
+      ScheduleExpression: cron(0 3 * * ? *)
+      State: ENABLED
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        DeadLetterConfig:
+          Arn: !GetAtt SchedulerDeadLetterQueue.Arn
+        Arn: !GetAtt RetentionCleanupFunction.Arn
+        RoleArn: !GetAtt RetentionCleanupScheduleRole.Arn
+        Input: '{}'
+        RetryPolicy:
+          MaximumEventAgeInSeconds: 3600
+          MaximumRetryAttempts: 3
 
   WaitlistPromotionDeadLetterQueue:
     Type: AWS::SQS::Queue

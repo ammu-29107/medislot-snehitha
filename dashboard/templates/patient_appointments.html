@@ -110,7 +110,7 @@
                                     </td>
                                     <td class="appointment-actions-cell">
                                         <a class="btn btn-secondary btn-small" href="{{ url_for('patient_appointment_detail', appointment_id=appointment.appointment_id) }}">Details</a>
-                                        {% if appointment.status == 'CONFIRMED' %}
+                                        {% if appointment.status == 'CONFIRMED' and appointment.can_cancel %}
                                             <div class="appointment-cancel-quote">
                                                 <span>Estimated refund: <strong>₹{{ appointment.refund_quote_amount|default('0.00') }}</strong></span>
                                                 <small>{{ appointment.refund_quote_percentage|default('0') }}% · Final amount is recalculated when you confirm. Any positive refund is recorded in MediSlot's ledger; no payment transfer is initiated here.</small>
@@ -119,6 +119,8 @@
                                                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                                 <button type="submit" class="btn btn-danger btn-small">Cancel</button>
                                             </form>
+                                        {% elif appointment.status == 'CONFIRMED' %}
+                                            <small class="table-subtext">Cancellation is unavailable once the appointment starts.</small>
                                         {% endif %}
                                     </td>
                                 </tr>

@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import boto3
 import pymysql
 from botocore.exceptions import ClientError
+from src.common.slot_queries import fetch_doctor_slots
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -533,29 +534,37 @@ def _doctor_slots(event):
     except ValueError:
         return response(400, {"message": "consultation_type_id must be an integer."})
 
-    sql = """
-        SELECT sl.slot_id, sl.doctor_id, sl.consultation_type_id,
-               sl.start_at, sl.end_at, sl.capacity, sl.booked_count,
-               (sl.capacity - sl.booked_count) AS remaining_seats,
-               ct.consultation_fee, cat.type_name AS consultation_type,
-               cat.duration_minutes
-        FROM slots sl
-        JOIN doctors d ON d.doctor_id=sl.doctor_id
-        JOIN consultation_types ct ON ct.consultation_type_id=sl.consultation_type_id
-        JOIN consultation_type_catalogue cat ON cat.catalogue_id=ct.catalogue_id
-        WHERE sl.doctor_id=%s AND d.status='ACTIVE'
-            AND sl.status='OPEN' AND sl.start_at >= %s AND sl.start_at < %s
-            AND ct.status='ACTIVE'
-    """
-    args = [doctor_id, start, end]
-    if consultation_type_id:
-        sql += " AND sl.consultation_type_id=%s"
-        args.append(consultation_type_id)
-    sql += " ORDER BY sl.start_at ASC LIMIT 500"
     with _connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, tuple(args))
-            slots = cur.fetchall()
+            slots = fetch_doctor_slots(
+                cur,
+                doctor_id,
+                start,
+                end,
+                consultation_type_id=consultation_type_id,
+                bookable_only=True,
+            )
+    slots = [
+        {
+            "slot_id": slot["slot_id"],
+            "doctor_id": slot["doctor_id"],
+            "consultation_type_id": slot["consultation_type_id"],
+            "start_at": slot["start_at"],
+            "end_at": slot["end_at"],
+            "capacity": slot["capacity"],
+            "booked_count": slot["booked_count"],
+            "remaining_seats": max(
+                int(slot["capacity"])
+                - int(slot["booked_count"])
+                - int(slot["active_hold_count"]),
+                0,
+            ),
+            "consultation_fee": slot["consultation_fee"],
+            "consultation_type": slot["consultation_type"],
+            "duration_minutes": slot["duration_minutes"],
+        }
+        for slot in slots
+    ]
     return response(200, {
         "doctor_id": doctor_id, "start_date": start_date, "end_date": end_date,
         "slots": slots,

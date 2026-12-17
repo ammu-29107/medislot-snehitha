@@ -180,7 +180,10 @@ def reconcile_doctor_schedule(cursor, doctor_id, now, window_days=30):
     occupied_ranges = [
         (row["start_at"], row["end_at"])
         for row in existing
-        if row["status"] != "CANCELLED"
+        if (
+            row["status"] != "CANCELLED"
+            or row["closure_reason"] != "AVAILABILITY_CHANGED"
+        )
     ]
 
     # Close stale generated slots without disturbing appointments or holds.
@@ -250,8 +253,8 @@ def reconcile_doctor_schedule(cursor, doctor_id, now, window_days=30):
                 else:
                     slots_updated += 1
 
-    # Materialise missing intervals. Any overlapping manual, booked, blocked,
-    # or cancelled slot continues to reserve that time interval.
+    # Keep doctor-cancelled and otherwise closed periods reserved. Only slots
+    # closed by an availability change may be replaced by reconciliation.
     for (slot_start, slot_end), wanted in expected.items():
         existing_slot = by_key.get((slot_start, slot_end))
         if existing_slot:

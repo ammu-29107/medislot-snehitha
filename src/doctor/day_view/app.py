@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import boto3
 import pymysql
+from src.common.slot_queries import fetch_doctor_slots
 
 logger = logging.getLogger()
 logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
@@ -128,50 +129,13 @@ def handler(event, context):
             if not cursor.fetchone():
                 return response(404, {"message": "Active doctor profile not found"})
 
-            cursor.execute(
-                """
-                SELECT
-                    s.slot_id,
-                    s.consultation_type_id,
-                    catalogue.type_name AS consultation_type,
-                    catalogue.duration_minutes,
-                    s.start_at,
-                    s.end_at,
-                    s.capacity,
-                    s.booked_count,
-                    s.active_hold_count,
-                    s.status AS slot_status,
-                    a.appointment_id,
-                    a.booking_reference,
-                    a.status AS appointment_status,
-                    a.booked_at,
-                    a.completed_at,
-                    p.patient_id,
-                    p.full_name AS patient_name,
-                    p.phone_number AS patient_phone,
-                    p.email AS patient_email
-                FROM slots s
-                JOIN consultation_types ct
-                    ON ct.consultation_type_id = s.consultation_type_id
-                    AND ct.doctor_id = s.doctor_id
-                JOIN consultation_type_catalogue catalogue
-                    ON catalogue.catalogue_id = ct.catalogue_id
-                LEFT JOIN appointments a
-                  ON a.slot_id = s.slot_id
-                 AND a.status IN (
-                     'CONFIRMED', 'COMPLETED', 'NO_SHOW'
-                 )
-                LEFT JOIN patients p
-                  ON p.patient_id = a.patient_id
-                WHERE s.doctor_id = %s
-                  AND s.start_at >= %s
-                  AND s.start_at < DATE_ADD(%s, INTERVAL 1 DAY)
-                ORDER BY s.start_at, a.booked_at
-                """,
-                (doctor_id, range_start, range_end),
+            rows = fetch_doctor_slots(
+                cursor,
+                doctor_id,
+                range_start,
+                range_end + timedelta(days=1),
+                include_appointments=True,
             )
-
-            rows = cursor.fetchall()
 
         slots = {}
         current_time = datetime.now(IST).replace(tzinfo=None)
@@ -190,10 +154,14 @@ def handler(event, context):
                     "capacity": row["capacity"],
                     "booked_count": row["booked_count"],
                     "active_hold_count": row["active_hold_count"],
-                    "available_capacity": (
-                        row["capacity"] - row["booked_count"]
+                    "available_capacity": max(
+                        int(row["capacity"])
+                        - int(row["booked_count"])
+                        - int(row["active_hold_count"]),
+                        0,
                     ),
                     "status": row["slot_status"],
+                    "closure_reason": row["closure_reason"],
                     "appointments": [],
                 }
 
@@ -208,7 +176,7 @@ def handler(event, context):
                     ),
                     "can_mark_no_show": (
                         row["appointment_status"] == "CONFIRMED"
-                        and row["end_at"] <= current_time
+                        and row["start_at"] + timedelta(minutes=5) <= current_time
                     ),
                     "booked_at": row["booked_at"],
                     "completed_at": row["completed_at"],
@@ -238,6 +206,14 @@ def handler(event, context):
                 future_open
                 and int(slot["booked_count"]) == 0
                 and int(slot.get("active_hold_count") or 0) == 0
+                and not slot["appointments"]
+            )
+            slot["can_reactivate"] = (
+                slot["status"] == "CANCELLED"
+                and slot["closure_reason"] == "DOCTOR_CANCELLED"
+                and slot["start_at"] > current_time
+                and int(slot["booked_count"]) == 0
+                and int(slot["active_hold_count"]) == 0
                 and not slot["appointments"]
             )
 
