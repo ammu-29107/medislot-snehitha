@@ -117,8 +117,7 @@ Resources:
                 python3.12 \
                 python3.12-pip \
                 nginx \
-                unzip \
-                curl
+                unzip
 
             mkdir -p /opt/medislot/dashboard/flask_session
 

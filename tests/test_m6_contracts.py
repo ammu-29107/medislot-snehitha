@@ -220,6 +220,17 @@ def test_aws_deployment_is_manual_opt_in_and_retention_stays_safe():
     assert "PublishedOutboxCleanupEnabled:\n    Type: String\n    Default: 'false'" in template
 
 
+def test_dashboard_bootstrap_uses_amazon_linux_minimal_curl_without_package_conflict():
+    template = read("cloudformation/dashboard.yaml")
+    install_block = template.split("dnf install -y --allowerasing", 1)[1].split(
+        "mkdir -p /opt/medislot/dashboard/flask_session", 1
+    )[0]
+    assert "python3.12" in install_block
+    assert "nginx" in install_block
+    assert "unzip" in install_block
+    assert "curl" not in install_block
+
+
 def test_slot_reactivation_route_is_wired_to_authenticated_scheduling_lambda():
     doctor_template = read("cloudformation/doctor.yaml")
     slot_api = read("src/doctor/slots/app.py")
