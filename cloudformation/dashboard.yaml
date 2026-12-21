@@ -112,7 +112,7 @@ Resources:
             exec > >(tee /var/log/medislot-dashboard-setup.log | logger -t medislot-dashboard -s 2>/dev/console) 2>&1
 
             dnf update -y
-            dnf install -y python3.12 python3.12-pip nginx unzip curl
+            dnf install -y python3.12 python3.12-pip nginx unzip
 
             mkdir -p /opt/medislot/dashboard/flask_session
 
