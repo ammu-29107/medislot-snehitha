@@ -231,6 +231,26 @@ def test_dashboard_bootstrap_uses_amazon_linux_minimal_curl_without_package_conf
     assert "curl" not in install_block
 
 
+def test_dashboard_ssm_deploy_bootstraps_missing_service_before_restarting_it():
+    workflow = read(".github/workflows/deploy.yaml")
+    start = workflow.index(
+        "- name: Deploy the new dashboard package to the running EC2 instance"
+    )
+    end = workflow.index("\n  deploy-appointments:", start)
+    deploy_step = workflow[start:end]
+
+    assert "PROJECT_NAME: ${{ steps.config.outputs.project_name }}" in deploy_step
+    assert "ENVIRONMENT: ${{ steps.config.outputs.environment }}" in deploy_step
+    assert "API_BASE_URL: ${{ steps.api.outputs.api_base_url }}" in deploy_step
+    assert "dnf install -y --allowerasing python3.12 python3.12-pip nginx unzip" in deploy_step
+    assert "aws ssm get-parameter" in deploy_step
+    assert "cat > /etc/systemd/system/medislot-dashboard.service" in deploy_step
+    assert "cat > /etc/nginx/conf.d/medislot.conf" in deploy_step
+    assert "test -f /etc/systemd/system/medislot-dashboard.service" not in deploy_step
+    assert "systemctl restart medislot-dashboard" in deploy_step
+    assert "curl -fsS http://127.0.0.1:8000/healthz" in deploy_step
+
+
 def test_slot_reactivation_route_is_wired_to_authenticated_scheduling_lambda():
     doctor_template = read("cloudformation/doctor.yaml")
     slot_api = read("src/doctor/slots/app.py")
