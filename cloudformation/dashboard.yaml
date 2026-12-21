@@ -111,8 +111,14 @@ Resources:
             set -euo pipefail
             exec > >(tee /var/log/medislot-dashboard-setup.log | logger -t medislot-dashboard -s 2>/dev/console) 2>&1
 
-            dnf update -y
-            dnf install -y python3.12 python3.12-pip nginx unzip
+            dnf update -y --allowerasing
+
+            dnf install -y --allowerasing \
+                python3.12 \
+                python3.12-pip \
+                nginx \
+                unzip \
+                curl
 
             mkdir -p /opt/medislot/dashboard/flask_session
 
