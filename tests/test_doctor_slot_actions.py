@@ -34,7 +34,7 @@ def test_doctor_schedule_shows_separate_actions():
     assert "doctor_block_slot" in template
 
 
-def test_dashboard_has_nine_widgets_and_keeps_28_alarms():
+def test_dashboard_has_nine_widgets_and_keeps_32_alarms():
     import json
     import re
     import yaml
@@ -58,5 +58,5 @@ def test_dashboard_has_nine_widgets_and_keeps_28_alarms():
         if isinstance(item, dict) and item.get("Type") == "AWS::CloudWatch::Alarm"
     ]
     assert len(dashboard["widgets"]) == 9
-    assert len(alarms) == 28
+    assert len(alarms) == 32
     assert template["Outputs"]["DashboardWidgetCount"]["Value"] == 9

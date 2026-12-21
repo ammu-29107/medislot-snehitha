@@ -80,11 +80,11 @@ def test_critical_lambdas_have_error_alarms():
         )
 
 
-def test_all_declared_lambdas_are_covered_by_dashboard():
+def test_all_declared_lambdas_are_covered_by_monitoring_resources():
     observability = read("cloudformation/observability.yaml")
 
     names = lambda_names()
-    assert len(names) == 18
+    assert len(names) == 19
 
     for function_name in names:
         assert (
@@ -98,7 +98,7 @@ def test_all_declared_lambdas_are_covered_by_dashboard():
 def test_all_cloudwatch_alarms_publish_alarm_and_recovery_to_sns():
     blocks = alarm_blocks()
 
-    assert len(blocks) == 28
+    assert len(blocks) == 32
 
     for block in blocks:
         assert "AlarmActions: [!Ref OperationsAlarmTopic]" in block
@@ -112,9 +112,9 @@ def test_all_cloudwatch_alarms_publish_alarm_and_recovery_to_sns():
 def test_alarm_count_output_matches_declared_alarms():
     observability = read("cloudformation/observability.yaml")
 
-    assert len(alarm_blocks()) == 28
+    assert len(alarm_blocks()) == 32
     assert re.search(
-        r"AlarmCount:\s*\n\s+Description:.*?\n\s+Value: 28",
+        r"AlarmCount:\s*\n\s+Description:.*?\n\s+Value: 32",
         observability,
         flags=re.DOTALL,
     )

@@ -17,7 +17,6 @@ medislot-snehitha/
 │   ├── patient.yaml
 │   ├── appointment.yaml
 │   ├── waitlist.yaml
-│   ├── health-camp.yaml
 │   ├── notification.yaml
 │   ├── monitoring.yaml
 │   └── dashboard.yaml
@@ -33,7 +32,6 @@ medislot-snehitha/
 │   ├── appointment/
 │   ├── availability/
 │   ├── waitlist/
-│   ├── health_camp/
 │   ├── notification/
 │   └── shared/
 ├── database/
@@ -62,6 +60,7 @@ medislot-snehitha/
 - `.github/workflows/`: CI/CD workflow definitions.
 - `cloudformation/`: infrastructure-as-code templates grouped by domain/foundation.
 - `src/`: Python Lambda handlers and shared application modules.
+- Health-camp persistence tables are schema-only; no health-camp API module or CloudFormation stack is currently implemented.
 - `database/`: logical schema, versioned migrations, and non-sensitive seed data.
 - `tests/`: unit, integration, contract, and fixture assets.
 - `docs/`: architecture, design decisions, database, deployment, and testing documentation.

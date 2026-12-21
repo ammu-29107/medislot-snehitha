@@ -176,7 +176,7 @@ An offer provides a 15-minute exclusive hold for one patient by default. Multipl
 
 ## 6. Health camps
 
-### `health_camps`
+### `health_camps` (schema only; no deployed API)
 - `camp_id` — primary key.
 - `doctor_id` — foreign key to `doctors`.
 - `hospital_id` — foreign key to `hospitals`, where applicable.
@@ -186,7 +186,7 @@ An offer provides a 15-minute exclusive hold for one patient by default. Multipl
 - `status`
 - `created_at`, `updated_at`
 
-### `health_camp_registrations`
+### `health_camp_registrations` (schema only; no deployed API)
 - `registration_id` — primary key.
 - `camp_id` — foreign key to `health_camps`.
 - `patient_id` — foreign key to `patients`.
@@ -246,3 +246,21 @@ The deployed MySQL schema includes the generated `slots` table. It contains:
 The patient discovery API queries open slots in the requested date range and computes `remaining_seats = capacity - booked_count`. It returns only slots where `booked_count < capacity`. The `idx_slots_doctor_status_start` index supports the doctor/status/time-range lookup.
 
 This is the selected Milestone 4 implementation path. DynamoDB remains available for other operational coordination patterns, but it is not a second source of truth for generated slot inventory.
+
+## 9. Retention and cleanup
+
+The scheduled `retention_cleanup` Lambda evaluates bounded batches daily. It is deployed with `DRY_RUN=true`; review its CloudWatch logs and `MediSlot` metrics before explicitly enabling deletion. Published outbox deletion has a separate `PUBLISHED_OUTBOX_CLEANUP_ENABLED=false` safety gate and remains disabled until consumer recovery/replay requirements are verified. Retention values are operational defaults, not a legal-retention determination.
+
+| Data | Default policy | Safety rule |
+|---|---:|---|
+| Read notifications | 90 days | Age is based on `created_at`. |
+| Unread notifications | 180 days maximum | Age is based on `created_at`. |
+| Published outbox events | 30 days proposed; cleanup disabled | `PUBLISHED` only; delivery acceptance does not prove consumer completion. Keep deletion disabled until a replay/archive or consumer-completion path is verified. |
+| Applied inventory outbox events | 30 days | Delete only when DynamoDB `sourceVersion` has reached the event's `slot_version`. |
+| Terminal waitlist offers and entries | 30 days | Active entries/offers are retained; entries are removed only after their offers. |
+| Completed/failed reschedule operations | 30 days | Recovery-required and manual-review states are retained. Reschedule history remains. |
+| Expired unbooked slots | Outside the rolling 30-day window | Require a past end time, a terminal slot state, no appointment/history/waitlist/operation/outbox references, and a non-stale DynamoDB projection when one exists. Projection deletion is conditional and idempotent so retries can finish SQL cleanup after a partial cross-store failure. |
+
+`slot_inventory_cleanup` is a durable retry queue without a foreign key to `slots`, so it survives a safe RDS slot deletion or consultation-type deletion. The worker deletes the DynamoDB projection before finalizing an expired slot's RDS deletion; a failed step remains queued and can be retried. Repeated failures move work to `MANUAL_REVIEW`, which is excluded from automatic retries and emits an alarm. The queue's oldest-item age is also monitored. Pending, processing, and failed inventory outbox events are never purged automatically.
+
+Appointment records, appointment status/reschedule history, and refund ledger rows are not part of routine cleanup. DynamoDB TTL remains asynchronous and governs its own expiring operational records; it does not authorize deletion of corresponding RDS records.

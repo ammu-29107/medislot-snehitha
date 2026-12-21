@@ -281,6 +281,122 @@ def create_slot(cursor, doctor_id, data):
     }
 
 
+def reactivate_slot(cursor, doctor_id, slot_id):
+    cursor.execute(
+        """
+        SELECT s.slot_id, s.start_at, s.end_at, s.status, s.closure_reason,
+               s.booked_count, s.active_hold_count, s.consultation_type_id
+        FROM slots s
+        JOIN consultation_types ct
+          ON ct.consultation_type_id = s.consultation_type_id
+         AND ct.doctor_id = s.doctor_id
+         AND ct.status = 'ACTIVE'
+        WHERE s.slot_id = %s
+          AND s.doctor_id = %s
+        FOR UPDATE
+        """,
+        (slot_id, doctor_id),
+    )
+    slot = cursor.fetchone()
+    if not slot:
+        raise LookupError("Cancelled slot with an active consultation type not found")
+    if slot["status"] != "CANCELLED" or slot["closure_reason"] != "DOCTOR_CANCELLED":
+        raise SchedulingConflictError(
+            "Only a slot explicitly cancelled by this doctor can be reactivated"
+        )
+    if slot["start_at"] <= datetime.now(IST).replace(tzinfo=None):
+        raise SchedulingConflictError("A slot cannot be reactivated after it has started")
+    if int(slot["booked_count"]) != 0 or int(slot["active_hold_count"]) != 0:
+        raise SchedulingConflictError(
+            "A slot with existing bookings or active holds cannot be reactivated"
+        )
+
+    cursor.execute(
+        """
+        SELECT appointment_id
+        FROM appointments
+        WHERE slot_id = %s AND status = 'CONFIRMED'
+        LIMIT 1
+        FOR UPDATE
+        """,
+        (slot_id,),
+    )
+    if cursor.fetchone():
+        raise SchedulingConflictError(
+            "A slot with an active appointment cannot be reactivated"
+        )
+
+    cursor.execute(
+        """
+        SELECT waitlist_entry_id
+        FROM waitlist_entries
+        WHERE slot_id = %s AND status IN ('WAITING', 'OFFERED')
+        LIMIT 1
+        FOR UPDATE
+        """,
+        (slot_id,),
+    )
+    if cursor.fetchone():
+        raise SchedulingConflictError(
+            "A slot with active waitlist entries cannot be reactivated"
+        )
+
+    cursor.execute(
+        """
+        SELECT blackout_id
+        FROM blackout_dates
+        WHERE doctor_id = %s
+          AND start_at < %s
+          AND end_at > %s
+        LIMIT 1
+        FOR UPDATE
+        """,
+        (doctor_id, slot["end_at"], slot["start_at"]),
+    )
+    if cursor.fetchone():
+        raise SchedulingConflictError(
+            "A slot overlapping a blackout period cannot be reactivated"
+        )
+
+    cursor.execute(
+        """
+        SELECT slot_id
+        FROM slots
+        WHERE doctor_id = %s
+          AND slot_id <> %s
+          AND status IN ('OPEN', 'BLOCKED')
+          AND start_at < %s
+          AND end_at > %s
+        LIMIT 1
+        FOR UPDATE
+        """,
+        (doctor_id, slot_id, slot["end_at"], slot["start_at"]),
+    )
+    if cursor.fetchone():
+        raise SchedulingConflictError(
+            "Another active slot overlaps this cancelled period"
+        )
+
+    cursor.execute(
+        """
+        UPDATE slots
+        SET status = 'OPEN', closure_reason = NULL
+        WHERE slot_id = %s
+          AND doctor_id = %s
+          AND status = 'CANCELLED'
+          AND closure_reason = 'DOCTOR_CANCELLED'
+          AND booked_count = 0
+          AND active_hold_count = 0
+        """,
+        (slot_id, doctor_id),
+    )
+    if cursor.rowcount != 1:
+        raise SchedulingConflictError("Slot state changed; refresh and try again")
+
+    enqueue_slot_inventory(cursor, slot_id)
+    return {"slot_id": int(slot_id), "status": "OPEN"}
+
+
 def list_slots(cursor, doctor_id, query):
     start_date = query.get("start_at")
     end_date = query.get("end_at")
@@ -537,8 +653,12 @@ def handler(event, context):
     )
     is_blackout_item_route = "/blackout-dates/" in normalized_path
     is_slot_route = normalized_path.endswith("/slots")
+    is_slot_reactivation_route = (
+        normalized_path.startswith("/doctor/slots/")
+        and normalized_path.endswith("/reactivate")
+    )
 
-    if not is_blackout_route and not is_slot_route:
+    if not is_blackout_route and not is_slot_route and not is_slot_reactivation_route:
         return response(404, {"message": "Route not found"})
 
     connection = None
@@ -568,6 +688,17 @@ def handler(event, context):
                     "slot_id": slot["slot_id"],
                     "end_at": slot["end_at"],
                     "status": "OPEN",
+                })
+
+            if is_slot_reactivation_route and method == "POST":
+                slot_id = parse_positive_integer(
+                    normalized_path.split("/")[-2], "slot_id"
+                )
+                result = reactivate_slot(cursor, doctor_id, slot_id)
+                connection.commit()
+                return response(200, {
+                    "message": "Cancelled slot reactivated",
+                    **result,
                 })
 
             if is_blackout_item_route and method == "DELETE":

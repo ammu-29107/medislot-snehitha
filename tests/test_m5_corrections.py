@@ -148,6 +148,39 @@ def test_availability_change_redivides_future_slots_immediately():
     assert all(item[5] == 1 for item in cursor.inserted_slots)
 
 
+def test_doctor_cancelled_slot_time_is_not_reused_by_schedule_reconciliation():
+    now = datetime(2026, 11, 24, 8, 0)
+    pattern = {
+        "pattern_id": 5,
+        "day_of_week": now.weekday(),
+        "start_time": time(9, 0),
+        "end_time": time(10, 0),
+        "consultation_type_id": 3,
+        "capacity": 1,
+        "duration_minutes": 30,
+    }
+    cancelled_slot = {
+        "slot_id": 99,
+        "pattern_id": 5,
+        "consultation_type_id": 3,
+        "start_at": datetime(2026, 11, 24, 9, 0),
+        "end_at": datetime(2026, 11, 24, 10, 0),
+        "capacity": 1,
+        "booked_count": 0,
+        "active_hold_count": 0,
+        "status": "CANCELLED",
+        "closure_reason": "DOCTOR_CANCELLED",
+    }
+    cursor = ScheduleCursor(pattern, cancelled_slot)
+
+    result = scheduling.reconcile_doctor_schedule(
+        cursor, doctor_id=7, now=now, window_days=1
+    )
+
+    assert result["slots_created"] == 0
+    assert cursor.inserted_slots == []
+
+
 class RescheduleSlotsCursor:
     def __init__(self):
         self.fetchone_results = [

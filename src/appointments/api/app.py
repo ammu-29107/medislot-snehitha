@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
@@ -130,6 +130,13 @@ def now_ist():
     return datetime.now(IST).replace(tzinfo=None)
 
 
+def as_utc(value):
+    """Interpret stored naive timestamps as IST and compare as UTC instants."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=IST)
+    return value.astimezone(timezone.utc)
+
+
 def outbox(cursor, aggregate_type, aggregate_id, event_type, payload):
     cursor.execute(
         """
@@ -192,15 +199,17 @@ def enqueue_slot_inventory(cursor, slot_id):
 
 
 
-def claim_idempotency(key, patient_id, request_hash):
+def claim_idempotency(key, patient_id, request_hash, request_data):
     now = int(datetime.now(IST).timestamp())
+    expires_at = now + IDEMPOTENCY_TTL_SECONDS
     item = {
         "idempotencyKey": key,
         "patientId": str(patient_id),
         "requestHash": request_hash,
+        "requestData": request_data,
         "status": "IN_PROGRESS",
         "createdAt": now,
-        "expiryTimestamp": now + IDEMPOTENCY_TTL_SECONDS,
+        "expiryTimestamp": expires_at,
     }
     try:
         idempotency_table.put_item(
@@ -218,13 +227,90 @@ def claim_idempotency(key, patient_id, request_hash):
     ).get("Item")
     if not existing:
         raise ApiError(409, "Idempotency request is being processed; retry shortly")
+    existing_expiry = int(existing.get("expiryTimestamp", 0))
+    if existing_expiry <= now:
+        if (
+            str(existing.get("patientId")) == str(patient_id)
+            and existing.get("requestHash") == request_hash
+            and existing.get("status") == "IN_PROGRESS"
+        ):
+            recovered = recover_committed_booking(existing)
+            if recovered:
+                complete_idempotency(key, recovered)
+                return recovered
+        try:
+            idempotency_table.put_item(
+                Item=item,
+                ConditionExpression="expiryTimestamp <= :now",
+                ExpressionAttributeValues={":now": now},
+            )
+            return None
+        except ClientError as replace_error:
+            if replace_error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+            raise ApiError(409, "Idempotency key is being processed; retry shortly")
+
     if str(existing.get("patientId")) != str(patient_id):
         raise ApiError(409, "Idempotency key is already used")
     if existing.get("requestHash") != request_hash:
         raise ApiError(409, "Idempotency key was reused with different request data")
+
     if existing.get("status") == "COMPLETED" and existing.get("response"):
         return existing["response"]
+    if existing.get("status") == "IN_PROGRESS":
+        recovered = recover_committed_booking(existing)
+        if recovered:
+            complete_idempotency(key, recovered)
+            return recovered
     raise ApiError(409, "Idempotency request is still being processed; retry shortly")
+
+
+def recover_committed_booking(item):
+    request_data = item.get("requestData")
+    if not isinstance(request_data, dict):
+        return None
+    try:
+        patient_id = int(request_data["patient_id"])
+        slot_id = int(request_data["slot_id"])
+        claimed_at = datetime.fromtimestamp(int(item["createdAt"]), IST).replace(
+            tzinfo=None
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    connection = get_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT a.appointment_id, a.booking_reference, a.status,
+                       a.consultation_fee_snapshot AS consultation_fee,
+                       s.slot_id, s.doctor_id, s.start_at, s.end_at
+                FROM appointments a
+                INNER JOIN slots s ON s.slot_id = a.slot_id
+                WHERE a.patient_id = %s
+                  AND a.slot_id = %s
+                  AND a.booked_at >= %s
+                ORDER BY a.appointment_id DESC
+                LIMIT 1
+                """,
+                (patient_id, slot_id, claimed_at),
+            )
+            appointment = cursor.fetchone()
+        if not appointment:
+            return None
+        return {
+            "appointment_id": int(appointment["appointment_id"]),
+            "booking_reference": appointment["booking_reference"],
+            "slot_id": int(appointment["slot_id"]),
+            "doctor_id": int(appointment["doctor_id"]),
+            "start_at": appointment["start_at"].isoformat(),
+            "end_at": appointment["end_at"].isoformat(),
+            "status": appointment["status"],
+            "consultation_fee": str(appointment["consultation_fee"]),
+        }
+    finally:
+        connection.close()
 
 
 def complete_idempotency(key, payload):
@@ -459,8 +545,15 @@ def list_appointments(cursor, role, user_id, appointment_id=None):
         )
         rows[0]["reschedule_history"] = cursor.fetchall()
 
+    current_time = now_ist()
+    for row in rows:
+        row["can_cancel"] = (
+            row["status"] == "CONFIRMED"
+            and as_utc(row["start_at"]) > as_utc(current_time)
+        )
+
     if role == "PATIENT":
-        quote_time = now_ist()
+        quote_time = current_time
         for row in rows:
             if row["status"] == "CONFIRMED":
                 percent = refund_percentage(row["start_at"], quote_time)
@@ -475,7 +568,6 @@ def list_appointments(cursor, role, user_id, appointment_id=None):
                 row["refund_quote_amount"] = None
 
     if role == "DOCTOR":
-        current_time = now_ist()
         for row in rows:
             row["can_complete"] = (
                 row["status"] == "CONFIRMED"
@@ -483,7 +575,8 @@ def list_appointments(cursor, role, user_id, appointment_id=None):
             )
             row["can_mark_no_show"] = (
                 row["status"] == "CONFIRMED"
-                and row["end_at"] <= current_time
+                and as_utc(current_time)
+                >= as_utc(row["start_at"]) + timedelta(minutes=5)
             )
             row["patient"] = {
                 "full_name": row.pop("patient_full_name", None),
@@ -541,6 +634,11 @@ def cancel_appointment(cursor, appointment_id, actor_id, actor_role, reason):
         raise ApiError(404, "Appointment not found")
     if row["status"] != "CONFIRMED":
         raise ApiError(409, "Only confirmed appointments can be cancelled")
+    if as_utc(row["start_at"]) <= as_utc(now):
+        raise ApiError(
+            409,
+            "Appointments cannot be cancelled at or after their scheduled start time",
+        )
 
     new_status = (
         "CANCELLED_BY_DOCTOR"
@@ -679,12 +777,12 @@ def complete_appointment(cursor, appointment_id, doctor_id):
 
 
 def mark_appointment_no_show(cursor, appointment_id, doctor_id):
-    """Doctor confirms non-attendance after the appointment's scheduled end."""
+    """Doctor confirms non-attendance five minutes after the scheduled start."""
     now = now_ist()
     cursor.execute(
         """
         SELECT a.appointment_id, a.patient_id, a.status,
-               s.slot_id, s.end_at
+               s.slot_id, s.start_at
         FROM appointments a
         INNER JOIN slots s ON s.slot_id = a.slot_id
         WHERE a.appointment_id = %s AND s.doctor_id = %s
@@ -697,8 +795,11 @@ def mark_appointment_no_show(cursor, appointment_id, doctor_id):
         raise ApiError(404, "Appointment not found")
     if row["status"] != "CONFIRMED":
         raise ApiError(409, "Only confirmed appointments can be marked as no-show")
-    if now < row["end_at"]:
-        raise ApiError(409, "No-show can only be recorded after the appointment ends")
+    if as_utc(now) < as_utc(row["start_at"]) + timedelta(minutes=5):
+        raise ApiError(
+            409,
+            "No-show can only be recorded at least five minutes after the appointment starts",
+        )
 
     cursor.execute(
         """
@@ -1602,7 +1703,12 @@ def handler(event, context):
                     sort_keys=True,
                 ).encode("utf-8")
             ).hexdigest()
-            replay = claim_idempotency(idempotency_key, user_id, request_hash)
+            replay = claim_idempotency(
+                idempotency_key,
+                user_id,
+                request_hash,
+                {"patient_id": int(user_id), "slot_id": slot_id},
+            )
             if replay:
                 return response(200, replay)
 
@@ -1804,7 +1910,25 @@ def handler(event, context):
                 )
             connection.commit()
 
-            start_reschedule_execution(operation["operation_id"])
+            try:
+                start_reschedule_execution(operation["operation_id"])
+            except Exception:
+                logger.exception(
+                    "Reschedule operation %s was committed but execution "
+                    "could not be started; recovery will retry it",
+                    operation["operation_id"],
+                )
+                return response(
+                    202,
+                    {
+                        "operation_id": operation["operation_id"],
+                        "status": operation["status"],
+                        "message": (
+                            "Reschedule was accepted and will be resumed by "
+                            "background recovery."
+                        ),
+                    },
+                )
 
             return response(
                 202,

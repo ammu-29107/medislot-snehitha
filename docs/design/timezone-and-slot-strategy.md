@@ -49,8 +49,12 @@ A projection delay must not make a full slot bookable or hide a committed bookin
 - A patient may have at most three upcoming appointments with the same doctor.
 - A waitlist offer creates an exclusive 15-minute hold (duration from SSM).
 - A patient may have at most five active waitlist entries.
-- A confirmed appointment still not attended 30 minutes after slot end is marked `NO_SHOW`.
+- A doctor may manually mark a confirmed appointment `NO_SHOW` at least five minutes after its scheduled start. This is separate from cancellation and does not create a cancellation refund.
+- Patient and doctor appointment cancellation is rejected at or after the scheduled start instant.
+- The automated no-show sweeper marks a confirmed appointment still not attended 30 minutes after slot end.
 - Rescheduling is allowed at most twice and is blocked within six hours of appointment start.
+
+Doctor-cancelled future slots may be explicitly reactivated in place when their consultation remains active, no booking/hold/waitlist remains, and no active slot or blackout overlaps the period. Reactivation makes the original slot available for new bookings; it does not restore cancelled appointments or refunds.
 
 ## 7. Idempotency and stale data
 

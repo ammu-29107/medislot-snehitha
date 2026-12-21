@@ -45,7 +45,7 @@
             </form>
         {% endif %}
         {% if appointment.status == 'CONFIRMED' and appointment.can_mark_no_show %}
-            <p class="ms-attendance-note">Appointment time has ended. Patient has not been marked as attended.</p>
+            <p class="ms-attendance-note">The five-minute attendance window has passed. Patient has not been marked as attended.</p>
             <form method="POST" action="{{ url_for('doctor_mark_no_show_appointment', appointment_id=appointment.appointment_id) }}" class="ms-attendance-action" onsubmit="return confirm('Confirm that the patient did not attend and mark this appointment NO_SHOW?');">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="schedule_date" value="{{ selected_date }}">
@@ -71,6 +71,14 @@
             <button class="btn btn-secondary btn-small" type="submit">Block slot</button>
         </form>
     {% endif %}
+    {% if slot.can_reactivate %}
+        <form method="POST" action="{{ url_for('doctor_reactivate_slot', slot_id=slot.slot_id) }}" class="ms-slot-cancel-form" onsubmit="return confirm('Reactivate this original cancelled slot? It will be available for new bookings; previous appointments and refunds will not be restored.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="schedule_date" value="{{ selected_date }}">
+            <input type="hidden" name="calendar_view" value="{{ calendar_view }}">
+            <button class="btn btn-primary btn-small" type="submit">Reactivate slot</button>
+        </form>
+    {% endif %}
 </article>
 {%- endmacro %}
 
@@ -91,7 +99,7 @@
                 <div>
                     <p class="eyebrow">APPOINTMENT MANAGEMENT</p>
                     <h1>Calendar</h1>
-                    <p class="muted">Mark the consultation COMPLETED when the patient attends. After the slot ends, the doctor can mark a non-attending patient NO_SHOW; the system marks any still-CONFIRMED appointment NO_SHOW 30 minutes after the slot ends.</p>
+                    <p class="muted">Mark the consultation COMPLETED when the patient attends. If the patient has not arrived, the doctor can mark NO_SHOW from five minutes after the scheduled start; the system marks any still-CONFIRMED appointment NO_SHOW 30 minutes after the slot ends.</p>
                 </div>
                 <a class="btn btn-secondary" href="{{ url_for('availability') }}">Manage availability →</a>
             </div>

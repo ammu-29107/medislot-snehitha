@@ -7,7 +7,7 @@
     <main class="main-content">
         <header class="topbar"><button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation">☰</button><div><span class="topbar-label">DOCTOR PORTAL</span><h2>Appointments</h2></div></header>
         <section class="page-content">
-            <div class="welcome-section"><div><p class="eyebrow">PATIENT BOOKINGS</p><h1>Appointments</h1><p class="muted">Mark attended consultations COMPLETED. After the slot ends, mark a patient NO_SHOW if they did not attend. Any still-CONFIRMED appointment is automatically marked NO_SHOW 30 minutes after the slot ends.</p></div><a class="btn btn-secondary" href="{{ url_for('schedule') }}">View schedule →</a></div>
+            <div class="welcome-section"><div><p class="eyebrow">PATIENT BOOKINGS</p><h1>Appointments</h1><p class="muted">Mark attended consultations COMPLETED. Mark a patient NO_SHOW after five minutes if they did not attend. Any still-CONFIRMED appointment is automatically marked NO_SHOW 30 minutes after the slot ends.</p></div><a class="btn btn-secondary" href="{{ url_for('schedule') }}">View schedule →</a></div>
             {% include "_flash_messages.html" %}
             <section class="panel">
                 <div class="panel-heading"><div><h3>Appointment list</h3><p class="muted">{{ appointments|length }} booking(s)</p></div></div>
@@ -35,17 +35,19 @@
                                         </form>
                                     {% endif %}
                                     {% if appointment.can_mark_no_show %}
-                                        <p class="muted">Appointment ended. Confirm whether the patient attended.</p>
+                                        <p class="muted">Five-minute attendance window passed. Confirm whether the patient attended.</p>
                                         <form method="POST" action="{{ url_for('doctor_mark_no_show_appointment', appointment_id=appointment.appointment_id) }}" onsubmit="return confirm('Confirm that the patient did not attend?');">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                                             <button type="submit" class="btn btn-danger btn-small">Mark no-show</button>
                                         </form>
                                     {% endif %}
-                                    <form method="POST" action="{{ url_for('doctor_cancel_appointment', appointment_id=appointment.appointment_id) }}" onsubmit="return confirm('Cancel this appointment and issue the applicable doctor-cancellation refund?');">
-                                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                                        <input type="hidden" name="reason" value="Cancelled by doctor">
-                                        <button type="submit" class="btn btn-danger btn-small">Cancel appointment</button>
-                                    </form>
+                                    {% if appointment.can_cancel %}
+                                        <form method="POST" action="{{ url_for('doctor_cancel_appointment', appointment_id=appointment.appointment_id) }}" onsubmit="return confirm('Cancel this appointment and issue the applicable doctor-cancellation refund?');">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                            <input type="hidden" name="reason" value="Cancelled by doctor">
+                                            <button type="submit" class="btn btn-danger btn-small">Cancel appointment</button>
+                                        </form>
+                                    {% endif %}
                                 {% endif %}
                             </div>
                         </article>

@@ -10,8 +10,9 @@ os.environ.setdefault("SESSIONS_TABLE", "medislot-test-sessions")
 from src.patient.portal import app as portal
 
 class _FakeCursor:
-    def __init__(self, total):
+    def __init__(self, total=0, rows=None):
         self.total = total
+        self.rows = rows or []
         self.executed = []
 
     def __enter__(self):
@@ -27,12 +28,12 @@ class _FakeCursor:
         return {"total": self.total}
 
     def fetchall(self):
-        return []
+        return self.rows
 
 
 class _FakeConnection:
-    def __init__(self, total):
-        self.fake_cursor = _FakeCursor(total)
+    def __init__(self, total=0, rows=None):
+        self.fake_cursor = _FakeCursor(total, rows)
 
     def __enter__(self):
         return self
@@ -75,6 +76,40 @@ def test_doctor_cannot_use_patient_profile_endpoint():
 def test_patient_id_must_be_numeric():
     event = _event("GET", "/patient/profile", role="PATIENT", user_id="not-a-number")
     assert portal._patient_id(event) is None
+
+
+def test_patient_slot_search_uses_shared_retrieval_and_subtracts_holds(monkeypatch):
+    fake_connection = _FakeConnection(rows=[{
+        "slot_id": 88,
+        "doctor_id": 7,
+        "consultation_type_id": 3,
+        "start_at": "2027-01-02T10:00:00",
+        "end_at": "2027-01-02T10:30:00",
+        "capacity": 3,
+        "booked_count": 1,
+        "active_hold_count": 1,
+        "consultation_fee": "50.00",
+        "consultation_type": "Camp",
+        "duration_minutes": 30,
+        "patient_email": "must-not-be-returned@example.test",
+    }])
+    monkeypatch.setattr(portal, "_connection", lambda: fake_connection)
+    event = _event(
+        "GET",
+        "/doctors/7/slots",
+        query={"start_date": "2027-01-02", "end_date": "2027-01-02"},
+        route="GET /doctors/{doctorId}/slots",
+    )
+    event["pathParameters"] = {"doctorId": "7"}
+
+    response = portal._doctor_slots(event)
+    body = json.loads(response["body"])
+
+    assert response["statusCode"] == 200
+    assert body["slots"][0]["remaining_seats"] == 1
+    assert "patient_email" not in body["slots"][0]
+    query = fake_connection.fake_cursor.executed[0][0]
+    assert "s.booked_count + s.active_hold_count < s.capacity" in query
 
 
 def test_profile_update_rejects_invalid_json():

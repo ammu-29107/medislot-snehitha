@@ -50,6 +50,8 @@ Waitlist entries and offers are stored in MySQL. The slot row is locked before t
 5. Acceptance converts one active hold to one booked seat and inserts the appointment in one transaction.
 6. Decline/leave/expiry transitions that offer once, decrements its hold once, and emits `SlotSeatFreed`. The promotion worker fills all currently free capacity for eligible FIFO waiters.
 
+The patient slot-search view and doctor day view use the same shared slot retrieval helper, but retain separate eligibility filters and response shaping. Patient search never fetches appointment/patient details; the doctor day view can request those details for its authorized doctor.
+
 TTL is cleanup only. The expiry sweeper compares `expires_at` with the current time and performs the SQL state/capacity transition.
 
 ## 6. Reschedule concurrency

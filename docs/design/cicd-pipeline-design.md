@@ -10,8 +10,8 @@ This is the planned pipeline design, not a claim that the workflow or AWS resour
 
 - Protected integration branch: `main`.
 - Pull requests targeting `main`: run validation and tests; do not deploy production infrastructure from an unmerged pull request.
-- Push/merge to `main`: run validation, prepare CloudFormation Change Sets, obtain the required approval, and deploy.
-- Manual workflow dispatch may be used for controlled operational deployments, subject to the same validation and approval rules.
+- Pushes to `main`, `feature/*`, and `fix/*`: run validation and automatically deploy AWS resources when validation and all required prerequisite jobs succeed.
+- Manual workflow dispatch may also deploy from `main`, `feature/*`, and `fix/*` when the operator explicitly sets `deploy_to_aws=true`. This is an operator opt-in, not a separate approval after a CloudFormation change-set review. Retention cleanup and published-outbox deletion remain separately disabled.
 
 ## 3. Authentication to AWS
 
@@ -64,17 +64,18 @@ Sensitive values such as database credentials and the JWT signing secret are sup
 6. **Package and upload artefacts**
    - Package Lambda/application artefacts and upload them to the designated deployment artefact location where required.
 
-7. **Create CloudFormation Change Sets**
-   - Create or update stacks in dependency order.
-   - Inspect Change Set actions and reject unexpected destructive changes according to the project's review policy.
+7. **Deployment change review**
+   - The current workflow uses `aws cloudformation deploy`, which applies changes without pausing for a separate change-set review.
+   - Inspect CloudFormation changes through a separate review process before dispatching a production deployment.
 
-8. **Approval gate**
-   - Use a protected GitHub Environment with required reviewers, or an explicitly documented operator approval step, before executing production-impacting Change Sets.
-   - Approval must occur after the Change Set is available for review and before execution.
-   - Validation-only PR workflows do not execute deployment Change Sets.
+8. **Deployment opt-in**
+   - Deployment jobs run only for a manually dispatched workflow with `deploy_to_aws=true`.
+   - Pushes to `main`, `feature/*`, and `fix/*` automatically run deployment jobs after validation; pull requests remain validation-only.
+   - Deployment job conditions use `always()` and explicitly require every prerequisite job to succeed, so skipped upstream jobs do not suppress condition evaluation and failed prerequisites still block deployment.
+   - Production deployments should additionally use a protected GitHub Environment with required reviewers.
 
-9. **Execute Change Sets**
-   - Execute approved Change Sets in dependency order.
+9. **Deploy stacks**
+   - The workflow runs `aws cloudformation deploy` for stacks in dependency order after the manual opt-in.
    - Wait for stack completion and fail the workflow if a stack reaches a failed terminal state.
 
 10. **Post-deployment verification**
@@ -87,22 +88,24 @@ The intended high-level order is:
 1. Network foundation.
 2. Data resources.
 3. Authentication resources.
-4. Application services (doctor, patient, appointment, availability, waitlist, health-camp).
+4. Application services (doctor, patient, appointment, availability, and waitlist). Health-camp database records have no deployed API service.
 5. Event/notification and monitoring resources.
 6. Dashboard or operational presentation resources, where included in the deployment plan.
 
 The final stack graph must follow explicit CloudFormation dependencies. A stack should not be deployed before its referenced network, data, or shared resources exist.
 
-## 7. Change Set approval policy
+## 7. Deployment approval policy
 
 - Pull requests: validate only; no automatic deployment.
-- Merges to `main`: prepare Change Sets.
+- Pushes to `main`, `feature/*`, and `fix/*`: automatically deploy after validation succeeds.
+- Manual AWS deployments: require dispatch from one of those branches with `deploy_to_aws=true`.
 - Non-production environments may use an approved automated policy if explicitly configured.
-- Production-impacting Change Sets require an approval gate before execution.
+- The current workflow has no separate protected-environment approval gate or change-set approval step. Pushes to deployment branches automatically opt into deployment; manual dispatch requires `deploy_to_aws=true`.
+- Configure a protected GitHub Environment with required reviewers before using this workflow for production deployments.
 - Review destructive replacements/deletions and IAM changes carefully.
 - Preserve CloudFormation rollback and recovery procedures in the deployment runbook.
 
-Do not describe Change Sets as “reviewed and approved” without identifying the mechanism that captures the approval.
+Do not treat the manual dispatch input as equivalent to a reviewed-and-approved Change Set.
 
 ## 8. Failure handling
 
@@ -115,7 +118,7 @@ Do not describe Change Sets as “reviewed and approved” without identifying t
 ## 9. IAM permission design
 
 The OIDC role requires only the permissions needed for:
-- CloudFormation stack and Change Set operations.
+- CloudFormation stack operations used by `aws cloudformation deploy`.
 - Upload/download of deployment artefacts.
 - Passing explicitly named execution roles to CloudFormation/Lambda where required.
 - Managing the specific SSM parameters needed by the deployment process.

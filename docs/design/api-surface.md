@@ -48,8 +48,11 @@ Refresh tokens are reusable for a fixed seven-day session lifetime; refresh does
 | DELETE | `/doctor/blackout-dates/{blackoutId}` | DOCTOR | Remove own blackout period and reopen eligible future slots |
 | GET | `/doctors/me/appointments` | DOCTOR | View own appointments |
 | POST | `/appointments/{appointmentId}/complete` | DOCTOR | Mark an attended appointment COMPLETED |
-| POST | `/appointments/{appointmentId}/no-show` | DOCTOR | Mark a patient who did not attend after slot end as NO_SHOW |
+| POST | `/appointments/{appointmentId}/no-show` | DOCTOR | Mark a patient who did not attend at least five minutes after the scheduled start as NO_SHOW |
 | POST | `/doctors/me/slots/{slotId}/cancel` | DOCTOR | Cancel own slot and process affected appointments |
+| POST | `/doctor/slots/{slotId}/reactivate` | DOCTOR | Reactivate an eligible original slot cancelled by its doctor |
+
+Appointment cancellation is rejected at or after the scheduled start time for both patients and doctors. No-show is a separate doctor action, permitted from five minutes after the scheduled start; the automated no-show evaluator remains a separate maintenance flow.
 
 The blackout-date collection uses POST to create and DELETE by identifier to remove. No separate endpoint is proposed unless a distinct read/update operation is required by the final product contract.
 
@@ -81,15 +84,7 @@ Each waitlist offer gives one patient an exclusive seat hold for the SSM-configu
 
 ## 7. Health-camp operations
 
-| Method | Path | Access | Purpose |
-|---|---|---|---|
-| GET | `/health-camps` | PUBLIC | List/search health camps |
-| GET | `/health-camps/{campId}` | PUBLIC | View camp details |
-| POST | `/health-camps/{campId}/registrations` | PATIENT | Register for a camp |
-| GET | `/patients/me/health-camps` | PATIENT | List own camp registrations |
-| DELETE | `/health-camps/{campId}/registrations/{registrationId}` | PATIENT | Cancel own registration |
-
-Camp capacity is between 2 and 10. Registration must be capacity-safe and idempotent.
+Health-camp persistence tables and consultation configuration exist in the database, but health-camp discovery and registration API routes are not implemented. No `/health-camps` API operation is currently available.
 
 ## 8. Role and ownership enforcement
 
@@ -119,4 +114,4 @@ Exact response schemas, pagination conventions, and rate limits should be specif
 
 ## 10. Frozen appointment lifecycle and attendance outcomes
 
-The only appointment status values are `CONFIRMED`, `COMPLETED`, `CANCELLED_BY_PATIENT`, `CANCELLED_BY_DOCTOR`, and `NO_SHOW`. No intermediate `PRESENT` or `CHECKED_IN` status is used. The doctor marks an attended consultation `COMPLETED`. After the slot ends, the doctor may mark a still-`CONFIRMED` appointment `NO_SHOW`. If it remains `CONFIRMED`, the scheduled sweeper marks it `NO_SHOW` 30 minutes after slot end and alerts the doctor.
+The only appointment status values are `CONFIRMED`, `COMPLETED`, `CANCELLED_BY_PATIENT`, `CANCELLED_BY_DOCTOR`, and `NO_SHOW`. No intermediate `PRESENT` or `CHECKED_IN` status is used. The doctor marks an attended consultation `COMPLETED`. If a patient has not arrived, the doctor may mark a still-`CONFIRMED` appointment `NO_SHOW` from five minutes after its scheduled start. If it remains `CONFIRMED`, the scheduled sweeper marks it `NO_SHOW` 30 minutes after slot end and alerts the doctor.

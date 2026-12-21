@@ -128,6 +128,7 @@ def test_patient_appointment_list_shows_refund_estimate_without_booking_referenc
             "booking_reference": "MS-INTERNAL-ONLY",
             "start_at": "2026-11-25T10:00:00",
             "status": "CONFIRMED",
+            "can_cancel": True,
             "refund_quote_amount": "375.00",
             "refund_quote_percentage": "75",
         }]}, 200),
@@ -152,6 +153,34 @@ def test_doctor_no_show_route_calls_appointment_api(monkeypatch):
     )
     assert response.status_code == 302
     assert calls[0][0:2] == ("POST", "/appointments/42/no-show")
+
+
+def test_dashboard_health_endpoint_is_lightweight():
+    response = app.test_client().get("/healthz")
+    assert response.status_code == 200
+    assert response.get_json() == {"status": "ok"}
+
+
+def test_doctor_slot_reactivation_route_calls_api(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        dashboard_module,
+        "call_doctor_api",
+        lambda method, path, **kwargs: (
+            calls.append((method, path, kwargs)) or ({}, 200)
+        ),
+    )
+    response = _client("DOCTOR").post(
+        "/doctor/slots/88/reactivate",
+        data={
+            "csrf_token": "csrf-test-token",
+            "schedule_date": "2027-01-02",
+            "calendar_view": "day",
+        },
+    )
+
+    assert response.status_code == 302
+    assert calls[0][0:2] == ("POST", "/doctor/slots/88/reactivate")
 
 
 def test_doctor_complete_route_calls_appointment_api(monkeypatch):
